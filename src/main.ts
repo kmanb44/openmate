@@ -44,11 +44,15 @@ vrm.humanoid.getNormalizedBoneNode("rightUpperArm")!.rotation.z = arm;
 //    Drag her to move her around the desktop, right-drag to turn her, scroll to resize her.
 //    She keeps turning a little after you let go. ──
 const headY = vrm.humanoid.getNormalizedBoneNode("head")!.getWorldPosition(new THREE.Vector3()).y;
-// Whole body in view, head to feet. The framing never changes; resizing changes the window.
-camera.position.set(0, headY * 0.6, headY * 2.3);
+// Whole body in view, head to feet, with room above her hair. The framing never changes;
+// resizing changes the window.
+camera.position.set(0, headY * 0.6, headY * 2.6);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, headY * 0.55, 0);
 controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
+// Tilt at most 30° up or down, so turning her can never push her out of the window.
+controls.minPolarAngle = THREE.MathUtils.degToRad(60);
+controls.maxPolarAngle = THREE.MathUtils.degToRad(120);
 controls.enablePan = false;
 controls.enableZoom = false;
 controls.enableDamping = true;
