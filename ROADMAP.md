@@ -76,7 +76,7 @@ Verified by you: the `.dmg` on macOS and both Windows installers install and run
 - A short guide: VRoid Studio → OpenMate.
 
 *Status:* built. Import by dropping a `.vrm` onto her or from tray → Character → Import. The importer reads only the file's header, rejects non-VRM files, plain glTF, files over 300 MB and models missing the bones the viewer moves, then shows the name and the author's usage terms (VRM 1.0 and 0.x) in plain words with Import / Cancel. Each character is a folder with `model.vrm` and `character.toml` (TOML rather than YAML). Tray → Character lists them, switches, and opens the folder. A damaged model falls back to the default character. Guide: `docs/vroid.md`. Unit tests cover the checks (`cargo test --lib`, also in CI).
-Verified here: the unit tests; an imported character loads and renders; a damaged one falls back. Not verified: the tray Character menu, the import dialog and drag-and-drop by hand (tray menus cannot be driven from here), a real VRM 0.x file (only a synthetic one in the tests).
+Verified by you: importing a character downloaded from VRoid Hub worked as it was. Verified here: the unit tests (also passing in CI on all three systems); an imported character loads and renders; a damaged one falls back. Not verified: drag-and-drop import, a real VRM 0.x file (only a synthetic one in the tests).
 Not done: zip packs, removing a character from the menu (delete its folder for now), generic glTF humanoids, MMD.
 
 ### 4. Life and behavior
