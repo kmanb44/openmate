@@ -56,9 +56,17 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.08; // lower = longer glide
 
 // Left-drag picks up the whole window, so she moves across the desktop.
-renderer.domElement.addEventListener("mousedown", (e) => {
-  if (e.button === 0) appWindow.startDragging();
-});
+// The press is kept from OrbitControls: on Windows the OS drag swallows the release,
+// so OrbitControls would think the button is still down and ignore the next right-drag.
+renderer.domElement.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (e.button !== 0) return;
+    e.stopImmediatePropagation();
+    appWindow.startDragging();
+  },
+  { capture: true },
+);
 
 // ── Click-through: clicks on empty space go to the apps underneath.
 //    A click-through window gets no mouse events, so Rust reports where the cursor is,
