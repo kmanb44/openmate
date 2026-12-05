@@ -45,7 +45,7 @@ Each milestone is shippable on its own.
 
 *Done when:* on your Mac the character floats over the desktop, clicks on empty space reach the apps underneath, and you can drag her around.
 
-*Status:* built. Click-through works by reading back the pixel under the cursor (alpha > 0). Verified on Windows: transparent window, click-through on empty pixels, drag to move, position restored after relaunch. Verified on an Apple Silicon Mac: transparency, click-through, drag, menu-bar icon, no Dock icon, all Spaces, position memory. **Over full-screen apps failed** with a plain window; her window is now converted to a non-activating NSPanel (`tauri-nspanel`), which is what macOS requires; to be re-tested. Windows tray icon not yet checked.
+*Status:* built. Click-through works by reading back the pixel under the cursor (alpha > 0). Verified on Windows: transparent window, click-through on empty pixels, drag to move, position restored after relaunch. Verified on an Apple Silicon Mac: transparency, click-through, drag, menu-bar icon, no Dock icon, all Spaces, position memory, over full-screen apps (needed a non-activating NSPanel via `tauri-nspanel`; a plain window cannot do it). First click on her works without focusing her first (`acceptFirstMouse`); to be re-tested. Windows tray icon not yet checked.
 
 Still to do in this milestone:
 - **Size without clipping:** scroll-to-zoom moves the camera inside a fixed-size window, so zooming in crops her at the edges. Scroll should resize the window instead (anchored at her feet), keeping the camera framing fixed.
