@@ -41,17 +41,16 @@ vrm.humanoid.getNormalizedBoneNode("leftUpperArm")!.rotation.z = -arm;
 vrm.humanoid.getNormalizedBoneNode("rightUpperArm")!.rotation.z = arm;
 
 // ── Camera: framed by her head height, so short and tall models look the same.
-//    Drag her to move her around the desktop, right-drag to turn her, scroll to zoom.
+//    Drag her to move her around the desktop, right-drag to turn her, scroll to resize her.
 //    She keeps turning a little after you let go. ──
 const headY = vrm.humanoid.getNormalizedBoneNode("head")!.getWorldPosition(new THREE.Vector3()).y;
-// Whole body in view, head to feet.
+// Whole body in view, head to feet. The framing never changes; resizing changes the window.
 camera.position.set(0, headY * 0.6, headY * 2.3);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, headY * 0.55, 0);
-controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+controls.mouseButtons = { LEFT: null, MIDDLE: null, RIGHT: THREE.MOUSE.ROTATE };
 controls.enablePan = false;
-controls.minDistance = 0.5;
-controls.maxDistance = 5;
+controls.enableZoom = false;
 controls.enableDamping = true;
 controls.dampingFactor = 0.08; // lower = longer glide
 
@@ -68,15 +67,34 @@ renderer.domElement.addEventListener(
   { capture: true },
 );
 
+// Scroll resizes the whole window (in Rust), so zooming in never crops her.
+renderer.domElement.addEventListener(
+  "wheel",
+  (e) => {
+    e.preventDefault();
+    invoke("resize_by", { factor: Math.exp(-e.deltaY * 0.001) });
+  },
+  { passive: false },
+);
+
 // ── Click-through: clicks on empty space go to the apps underneath.
 //    A click-through window gets no mouse events, so Rust reports where the cursor is,
 //    and we check whether she is drawn on that pixel. ──
 let cursor: [number, number] | null = null;
 let cursorMoved = false;
 let clickThrough = false;
-setInterval(async () => {
-  cursor = await invoke<[number, number] | null>("cursor_in_window");
-  cursorMoved = true;
+// Some systems (Linux on Wayland) never tell apps where the cursor is.
+// There we give up on click-through and keep her clickable everywhere in her window.
+const poll = setInterval(async () => {
+  try {
+    cursor = await invoke<[number, number] | null>("cursor_in_window");
+    cursorMoved = true;
+  } catch {
+    clearInterval(poll);
+    cursor = null;
+    clickThrough = false;
+    appWindow.setIgnoreCursorEvents(false);
+  }
 }, 50);
 
 const gl = renderer.getContext();

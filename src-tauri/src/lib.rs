@@ -1,19 +1,47 @@
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{Manager, WebviewWindow};
+use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 use tauri_plugin_window_state::StateFlags;
 
 /// Where the cursor is inside the window, in CSS pixels, or `None` when it is outside.
 /// The page needs this from Rust because a click-through window gets no mouse events.
+/// An error means the cursor cannot be read at all (Wayland does not allow it),
+/// so the page keeps her clickable instead of guessing.
 #[tauri::command]
-fn cursor_in_window(window: WebviewWindow) -> Option<(f64, f64)> {
-    let cursor = window.cursor_position().ok()?;
-    let origin = window.inner_position().ok()?;
-    let size = window.inner_size().ok()?;
-    let scale = window.scale_factor().ok()?;
+fn cursor_in_window(window: WebviewWindow) -> Result<Option<(f64, f64)>, String> {
+    let cursor = window.cursor_position().map_err(|e| e.to_string())?;
+    let origin = window.inner_position().map_err(|e| e.to_string())?;
+    let size = window.inner_size().map_err(|e| e.to_string())?;
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let (x, y) = (cursor.x - origin.x as f64, cursor.y - origin.y as f64);
     let inside = x >= 0.0 && y >= 0.0 && x < size.width as f64 && y < size.height as f64;
-    inside.then(|| (x / scale, y / scale))
+    Ok(inside.then(|| (x / scale, y / scale)))
+}
+
+/// Width / height of her window (360 x 560 at the default size).
+const ASPECT: f64 = 360.0 / 560.0;
+/// Smallest window height, in logical pixels.
+const MIN_HEIGHT: f64 = 200.0;
+
+/// Make her bigger or smaller by resizing the whole window, so she is never cropped.
+/// Her feet stay where they are: the window grows up and out from its bottom centre.
+#[tauri::command]
+fn resize_by(window: WebviewWindow, factor: f64) -> tauri::Result<()> {
+    let size = window.inner_size()?;
+    let pos = window.outer_position()?;
+    let scale = window.scale_factor()?;
+    // Grow no taller than the room between her feet and the top of the screen.
+    let feet_y = pos.y as f64 + size.height as f64;
+    let max_height = window
+        .current_monitor()?
+        .map_or(1600.0 * scale, |m| feet_y - m.position().y as f64)
+        .max(MIN_HEIGHT * scale);
+    let height = (size.height as f64 * factor).clamp(MIN_HEIGHT * scale, max_height);
+    let width = height * ASPECT;
+    let x = pos.x as f64 + (size.width as f64 - width) / 2.0;
+    let y = pos.y as f64 + (size.height as f64 - height);
+    window.set_size(PhysicalSize::new(width.round() as u32, height.round() as u32))?;
+    window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))
 }
 
 #[cfg(target_os = "macos")]
@@ -32,13 +60,16 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let builder = builder.plugin(tauri_nspanel::init());
     builder
-        // Remember where she was left, and put her back there next launch.
+        // Remember where she was left and how big she was, and restore both next launch.
+        // A saved position on a monitor that is no longer connected is ignored.
+        // (New file name: older versions saved no size, which would restore as 0 x 0.)
         .plugin(
             tauri_plugin_window_state::Builder::new()
-                .with_state_flags(StateFlags::POSITION)
+                .with_filename("window-state.json")
+                .with_state_flags(StateFlags::POSITION | StateFlags::SIZE)
                 .build(),
         )
-        .invoke_handler(tauri::generate_handler![cursor_in_window])
+        .invoke_handler(tauri::generate_handler![cursor_in_window, resize_by])
         .setup(|app| {
             let toggle = MenuItem::with_id(app, "toggle", "Show / hide", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit OpenMate", true, None::<&str>)?;
