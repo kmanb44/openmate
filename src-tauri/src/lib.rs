@@ -16,9 +16,22 @@ fn cursor_in_window(window: WebviewWindow) -> Option<(f64, f64)> {
     inside.then(|| (x / scale, y / scale))
 }
 
+#[cfg(target_os = "macos")]
+tauri_nspanel::tauri_panel! {
+    panel!(MatePanel {
+        config: {
+            can_become_key_window: true,
+            is_floating_panel: true
+        }
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.plugin(tauri_nspanel::init());
+    builder
         // Remember where she was left, and put her back there next launch.
         .plugin(
             tauri_plugin_window_state::Builder::new()
@@ -50,19 +63,24 @@ pub fn run() {
 
             #[cfg(target_os = "macos")]
             {
-                use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior as Behavior};
+                use tauri_nspanel::{CollectionBehavior, PanelLevel, StyleMask, WebviewWindowExt};
                 // No Dock icon: she lives in the menu bar.
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-                // Follow you to every Space, and show over full-screen apps.
-                let window = app.get_webview_window("main").unwrap();
-                let ns_window = window.ns_window()? as *const NSWindow;
-                unsafe {
-                    (*ns_window).setCollectionBehavior(
-                        Behavior::CanJoinAllSpaces
-                            | Behavior::FullScreenAuxiliary
-                            | Behavior::Stationary,
-                    );
-                }
+                // A plain window cannot show over another app's full-screen Space;
+                // a non-activating panel can. So her window becomes one.
+                let panel = app.get_webview_window("main").unwrap().to_panel::<MatePanel>()?;
+                panel.set_level(PanelLevel::Floating.value());
+                panel
+                    .add_style_mask(StyleMask::empty().nonactivating_panel().value())
+                    .expect("macOS refused the non-activating panel style");
+                panel.set_collection_behavior(
+                    CollectionBehavior::new()
+                        .can_join_all_spaces()
+                        .full_screen_auxiliary()
+                        .stationary()
+                        .value(),
+                );
+                panel.set_hides_on_deactivate(false);
             }
             Ok(())
         })

@@ -45,7 +45,11 @@ Each milestone is shippable on its own.
 
 *Done when:* on your Mac the character floats over the desktop, clicks on empty space reach the apps underneath, and you can drag her around.
 
-*Status:* built. Click-through works by reading back the pixel under the cursor (alpha > 0). Verified on Windows: transparent window, click-through on empty pixels, drag to move, position restored after relaunch. Not yet verified: the tray icon, and everything on macOS (Spaces, full-screen apps, no Dock icon, menu-bar icon); CI only proves the macOS code compiles. Position is remembered as one spot, not per monitor; "choose character" in the menu waits for milestone 3.
+*Status:* built. Click-through works by reading back the pixel under the cursor (alpha > 0). Verified on Windows: transparent window, click-through on empty pixels, drag to move, position restored after relaunch. Verified on an Apple Silicon Mac: transparency, click-through, drag, menu-bar icon, no Dock icon, all Spaces, position memory. **Over full-screen apps failed** with a plain window; her window is now converted to a non-activating NSPanel (`tauri-nspanel`), which is what macOS requires; to be re-tested. Windows tray icon not yet checked.
+
+Still to do in this milestone:
+- **Size without clipping:** scroll-to-zoom moves the camera inside a fixed-size window, so zooming in crops her at the edges. Scroll should resize the window instead (anchored at her feet), keeping the camera framing fixed.
+- Position is remembered as one spot, not per monitor. "Choose character" in the menu waits for milestone 3.
 
 ### 2. Windows, Linux and installers
 
