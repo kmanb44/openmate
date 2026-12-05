@@ -28,10 +28,23 @@ addEventListener("resize", () => {
   renderer.setSize(innerWidth, innerHeight);
 });
 
-// ── Load her ──
+// ── Load her: the character chosen in the tray menu, or the built-in one ──
 const loader = new GLTFLoader();
 loader.register((parser) => new VRMLoaderPlugin(parser));
-const vrm: VRM = (await loader.loadAsync("/avatar.vrm")).userData.vrm;
+async function loadCharacter(): Promise<VRM> {
+  try {
+    // Rust sends the imported model's file; an empty answer means the built-in character.
+    const model = await invoke<ArrayBuffer>("character_model");
+    if (model.byteLength > 0) {
+      const imported: VRM | undefined = (await loader.parseAsync(model, "")).userData.vrm;
+      if (imported) return imported;
+    }
+  } catch (e) {
+    console.error("Could not load the chosen character; showing the default one.", e);
+  }
+  return (await loader.loadAsync("/avatar.vrm")).userData.vrm;
+}
+const vrm = await loadCharacter();
 VRMUtils.rotateVRM0(vrm); // older VRM 0.x models face away without this
 scene.add(vrm.scene);
 

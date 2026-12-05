@@ -64,16 +64,20 @@ Left for later: "Choose character" in the menu waits for milestone 3.
 *Done when:* one release page has installers for all three platforms and the README says how to open them.
 
 *Status:* built. CI builds macOS, Windows and Linux on every push; pushing a `v*` tag builds a universal `.dmg`, `.msi` / setup `.exe`, and `.AppImage` / `.deb` / `.rpm` into a draft release. Start-at-login checkbox in the tray (LaunchAgent on macOS, registry on Windows, autostart entry on Linux). The README has install and first-open steps for unsigned builds and the Linux X11 / Wayland notes. On Wayland, where the cursor cannot be read, she stays clickable instead of becoming unreachable. Multi-monitor: a saved position on a disconnected monitor is ignored, and resizing respects the monitor she is on.
-Not verified: Linux on real hardware (only CI builds it), the Windows tray icon and the start-at-login toggle on any OS, and a mixed-DPI multi-monitor setup.
+Verified by you: the `.dmg` on macOS and both Windows installers install and run; Start at login works on macOS (survives a restart) and registers on Windows. Verified here: the AppImage runs under WSLg on Ubuntu 26.04 in both X11 and Wayland mode, with transparency and click-through (WSL needed Mesa's `libgles2`, which desktop distros already have). Not verified: Linux on a real desktop (WSLg is a stand-in), a mixed-DPI multi-monitor setup.
 
 ### 3. Bring your own character
 
 - **Import:** drag a `.vrm` onto the character or use a file picker; it is copied into a per-user `characters/` folder in the OS app-data directory.
-- **Character packs:** one folder or zip per character: model, `character.yaml` (name, scale, default pose), and later voicelines. Switch characters from the tray menu.
+- **Character packs:** one folder or zip per character: model, `character.toml` (name; later scale, default pose), and later voicelines. Switch characters from the tray menu.
 - **Validation:** VRM 0.x vs 1.0, missing bones or expressions, very large files, with a friendly error.
 - **Model licensing:** show the VRM meta (allowed uses, attribution) on import.
 - **More formats, by effort:** generic `.glb` / `.gltf` humanoids, then evaluate MMD (`.pmx`).
 - A short guide: VRoid Studio → OpenMate.
+
+*Status:* built. Import by dropping a `.vrm` onto her or from tray → Character → Import. The importer reads only the file's header, rejects non-VRM files, plain glTF, files over 300 MB and models missing the bones the viewer moves, then shows the name and the author's usage terms (VRM 1.0 and 0.x) in plain words with Import / Cancel. Each character is a folder with `model.vrm` and `character.toml` (TOML rather than YAML). Tray → Character lists them, switches, and opens the folder. A damaged model falls back to the default character. Guide: `docs/vroid.md`. Unit tests cover the checks (`cargo test --lib`, also in CI).
+Verified here: the unit tests; an imported character loads and renders; a damaged one falls back. Not verified: the tray Character menu, the import dialog and drag-and-drop by hand (tray menus cannot be driven from here), a real VRM 0.x file (only a synthetic one in the tests).
+Not done: zip packs, removing a character from the menu (delete its folder for now), generic glTF humanoids, MMD.
 
 ### 4. Life and behavior
 

@@ -1,7 +1,16 @@
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+mod characters;
+
+use std::path::PathBuf;
+
+use tauri::ipc::Response;
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
-use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri::{
+    AppHandle, DragDropEvent, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent,
+};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
 
 /// Where the cursor is inside the window, in CSS pixels, or `None` when it is outside.
@@ -45,6 +54,154 @@ fn resize_by(window: WebviewWindow, factor: f64) -> tauri::Result<()> {
     window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))
 }
 
+/// The chosen character's model file. Empty for the built-in character:
+/// the page then loads the model bundled with the app.
+#[tauri::command]
+async fn character_model(app: AppHandle) -> Result<Response, String> {
+    match characters::model_path(&app, &characters::selected(&app)) {
+        None => Ok(Response::new(Vec::new())),
+        Some(path) => std::fs::read(path).map(Response::new).map_err(|e| e.to_string()),
+    }
+}
+
+/// The tray / menu-bar menu. Rebuilt whenever what it shows changes.
+fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let current = characters::selected(app);
+    let character_menu = Submenu::with_id(app, "characters", "Character", true)?;
+    for c in characters::list(app) {
+        let id = format!("character:{}", c.id);
+        character_menu.append(&CheckMenuItem::with_id(app, id, &c.name, true, c.id == current, None::<&str>)?)?;
+    }
+    character_menu.append(&PredefinedMenuItem::separator(app)?)?;
+    character_menu.append(&MenuItem::with_id(app, "import", "Import a .vrm…", true, None::<&str>)?)?;
+    character_menu.append(&MenuItem::with_id(app, "open_folder", "Open characters folder", true, None::<&str>)?)?;
+
+    let at_login = app.autolaunch().is_enabled().unwrap_or(false);
+    Menu::with_items(
+        app,
+        &[
+            &MenuItem::with_id(app, "toggle", "Show / hide", true, None::<&str>)?,
+            &character_menu,
+            &CheckMenuItem::with_id(app, "at_login", "Start at login", true, at_login, None::<&str>)?,
+            &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "quit", "Quit OpenMate", true, None::<&str>)?,
+        ],
+    )
+}
+
+fn refresh_menu(app: &AppHandle) {
+    if let (Some(tray), Ok(menu)) = (app.tray_by_id("main"), build_menu(app)) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+fn on_menu(app: &AppHandle, id: &str) {
+    match id {
+        "toggle" => {
+            if let Some(window) = app.get_webview_window("main") {
+                if window.is_visible().unwrap_or(false) {
+                    let _ = window.hide();
+                } else {
+                    let _ = window.show();
+                }
+            }
+        }
+        "at_login" => {
+            let autostart = app.autolaunch();
+            let _ = if autostart.is_enabled().unwrap_or(false) {
+                autostart.disable()
+            } else {
+                autostart.enable()
+            };
+            refresh_menu(app); // shows the real state, even if the change failed
+        }
+        "import" => pick_and_import(app),
+        "open_folder" => {
+            if let Ok(dir) = characters::folder(app) {
+                let _ = std::fs::create_dir_all(&dir);
+                let _ = app.opener().open_path(dir.to_string_lossy(), None::<&str>);
+            }
+        }
+        "quit" => app.exit(0),
+        other => {
+            if let Some(character) = other.strip_prefix("character:") {
+                switch_to(app, character);
+            }
+        }
+    }
+}
+
+/// Show another character: save the choice and reload the page, which then loads her.
+fn switch_to(app: &AppHandle, id: &str) {
+    if let Err(e) = characters::select(app, id) {
+        show_error(app, &e);
+    }
+    refresh_menu(app);
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.reload();
+    }
+}
+
+fn show_error(app: &AppHandle, message: &str) {
+    app.dialog()
+        .message(message)
+        .title("Could not import this model")
+        .kind(MessageDialogKind::Error)
+        .show(|_| {});
+}
+
+fn pick_and_import(app: &AppHandle) {
+    let handle = app.clone();
+    app.dialog()
+        .file()
+        .set_title("Choose a VRM model")
+        .add_filter("VRM model", &["vrm"])
+        .pick_file(move |file| {
+            if let Some(path) = file.and_then(|f| f.into_path().ok()) {
+                import(&handle, path);
+            }
+        });
+}
+
+/// Check a model, show its usage terms, and add it as a character if the user agrees.
+fn import(app: &AppHandle, path: PathBuf) {
+    let info = match characters::inspect(&path) {
+        Ok(info) => info,
+        Err(e) => return show_error(app, &e),
+    };
+    let mut text = format!("{} (VRM {})\n\nUsage terms set by the model's author:\n", info.name, info.version);
+    if info.license.is_empty() {
+        text += "• none given\n";
+    }
+    for term in &info.license {
+        text += &format!("• {term}\n");
+    }
+    if !info.warnings.is_empty() {
+        text += "\nGood to know:\n";
+        for warning in &info.warnings {
+            text += &format!("• {warning}\n");
+        }
+    }
+    text += "\nOnly import models you are allowed to use.";
+
+    let handle = app.clone();
+    app.dialog()
+        .message(text)
+        .title("Import character")
+        .buttons(MessageDialogButtons::OkCancelCustom("Import".into(), "Cancel".into()))
+        .show(move |import| {
+            if !import {
+                return;
+            }
+            // Menus and windows are changed on the main thread.
+            let app = handle.clone();
+            let _ = handle.run_on_main_thread(move || match characters::add(&app, &path, &info.name) {
+                Ok(id) => switch_to(&app, &id),
+                Err(e) => show_error(&app, &e),
+            });
+        });
+}
+
 #[cfg(target_os = "macos")]
 tauri_nspanel::tauri_panel! {
     panel!(MatePanel {
@@ -71,50 +228,25 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
-        .invoke_handler(tauri::generate_handler![cursor_in_window, resize_by])
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .invoke_handler(tauri::generate_handler![cursor_in_window, resize_by, character_model])
+        // Drop a .vrm file onto her to import it.
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                let is_vrm = |p: &&PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vrm"));
+                match paths.iter().find(is_vrm) {
+                    Some(path) => import(window.app_handle(), path.clone()),
+                    None => show_error(window.app_handle(), "Drop a .vrm file onto her to import it."),
+                }
+            }
+        })
         .setup(|app| {
-            let toggle = MenuItem::with_id(app, "toggle", "Show / hide", true, None::<&str>)?;
-            let at_login = CheckMenuItem::with_id(
-                app,
-                "at_login",
-                "Start at login",
-                true,
-                app.autolaunch().is_enabled().unwrap_or(false),
-                None::<&str>,
-            )?;
-            let quit = MenuItem::with_id(app, "quit", "Quit OpenMate", true, None::<&str>)?;
-            let menu = Menu::with_items(
-                app,
-                &[&toggle, &at_login, &PredefinedMenuItem::separator(app)?, &quit],
-            )?;
-            TrayIconBuilder::new()
+            TrayIconBuilder::with_id("main")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("OpenMate")
-                .menu(&menu)
-                .on_menu_event(move |app, event| match event.id.as_ref() {
-                    "at_login" => {
-                        // The menu has already flipped the tick; make the system match it,
-                        // and show the real state if that failed.
-                        let autostart = app.autolaunch();
-                        let _ = if at_login.is_checked().unwrap_or(false) {
-                            autostart.enable()
-                        } else {
-                            autostart.disable()
-                        };
-                        let _ = at_login.set_checked(autostart.is_enabled().unwrap_or(false));
-                    }
-                    "toggle" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            if window.is_visible().unwrap_or(false) {
-                                let _ = window.hide();
-                            } else {
-                                let _ = window.show();
-                            }
-                        }
-                    }
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
+                .menu(&build_menu(app.handle())?)
+                .on_menu_event(|app, event| on_menu(app, event.id.as_ref()))
                 .build(app)?;
 
             #[cfg(target_os = "macos")]

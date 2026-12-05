@@ -9,9 +9,15 @@ An open-source desktop companion: a 3D character that lives on your desktop, on 
 - **Left-drag** her to move her around the desktop.
 - **Right-drag** to turn her.
 - **Scroll** over her to make her bigger or smaller. Her feet stay where they are.
-- The **tray icon** (menu bar on macOS) has Show / hide, Start at login, and Quit.
+- The **tray icon** (menu bar on macOS) has Show / hide, Character, Start at login, and Quit.
 
 She remembers where you left her and how big she was.
+
+## Your own characters
+
+Drop a `.vrm` file onto her, or use the tray icon → **Character** → **Import a .vrm…**. OpenMate checks the model, shows its name and the usage terms its author set, and switches to it when you click **Import**. Switch between characters from the same **Character** menu.
+
+VRoid Studio makes free characters that work as they are: see [docs/vroid.md](docs/vroid.md).
 
 ## Install
 
@@ -53,7 +59,7 @@ npm run tauri dev
 
 "Start at login" in a `tauri dev` run registers the development build; turn it off again before switching to an installed copy.
 
-To try your own model, replace `public/avatar.vrm` with any `.vrm` file (VRoid Studio exports work). A proper import flow is on the roadmap.
+Rust unit tests (model checks): `cargo test --lib` in `src-tauri`.
 
 ### Making a release
 
