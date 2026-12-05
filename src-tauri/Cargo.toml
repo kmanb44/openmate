@@ -1,0 +1,27 @@
+[package]
+name = "openmate"
+version = "0.1.0"
+description = "A desktop companion that lives on your screen"
+authors = ["OpenMate contributors"]
+license = "MIT"
+edition = "2024"
+
+[lib]
+# The `_lib` suffix keeps the lib name from clashing with the bin name on Windows,
+# see https://github.com/rust-lang/cargo/issues/8519
+name = "openmate_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+# See https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

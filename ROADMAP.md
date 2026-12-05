@@ -1,0 +1,110 @@
+# OpenMate Roadmap
+
+**Goal:** an open-source, cross-platform desktop companion that runs on **macOS, Windows and Linux**: a character that lives on your desktop, loads **your own models**, and later plays **prerecorded voicelines**. No AI conversation: like Desktop Mate, it is a character, not a chatbot.
+
+Starting point: the MIT-licensed Riko 50K snapshot. Only the avatar viewer carries over. Keep Riko's copyright notice and credit; build only on what is in this repo (not on the paid Patreon builds).
+
+## Decisions
+
+1. **Shell: Tauri v2.** Small installers; transparent, frameless, always-on-top windows on all three OSes.
+2. **Rust first.** Window behavior, click-through, tray, file handling, character packs and audio decisions live in Rust. **TypeScript only where it is much more convenient**: the avatar page (three.js + three-vrm) and the settings UI.
+3. **No AI.** The Python pipeline (`main.py`, the `riko/` package: speech recognition, LLM, TTS, the local web server, chat history) is not carried over. No microphone, no API keys, no network needed: the app works offline.
+4. **Fresh `openmate` repo**, with Riko's viewer code copied in under its MIT notice.
+5. **Unsigned builds**, likely for good. Document how to open them on each OS (see milestone 2).
+6. **3D only:** VRM first, then glTF, maybe MMD. **Live2D is out of scope** for now.
+7. **Linux caveat:** Wayland does not let apps force always-on-top or position themselves freely, and transparency varies by compositor. X11 works well. "Best effort on Wayland", stated in the docs.
+8. **Test hardware:** an Apple Silicon Mac and a Windows PC. Intel Macs and Linux are covered by CI and testers only.
+
+## What carries over from Riko
+
+| Keep | Drop |
+|---|---|
+| `client/index.html`: VRM rendering with three.js + three-vrm, rotate / zoom, right-drag to move, glide after release, volume-driven mouth | `main.py`, `riko/` (ASR, LLM, TTS, viewer server), AI fields in `character_config.yaml`, chat history, `.env` keys |
+
+## Milestones
+
+Each milestone is shippable on its own.
+
+### 0. New repo and skeleton
+
+- Create the `openmate` repo: MIT LICENSE carrying both the OpenMate and the Riko copyright notices; credit Riko in the README.
+- Tauri v2 app: Rust backend, TypeScript frontend built with Vite. three.js and three-vrm are bundled locally (no CDN import map), so the app works offline under a strict CSP.
+- Port the viewer page into the frontend.
+- CI builds on macOS (Apple Silicon) and Windows from day one, so neither drifts.
+
+*Done when:* `npm run tauri dev` opens a normal window showing the character, on your Mac and on Windows.
+
+*Status:* verified on Windows. Mac run still to do.
+
+### 1. Overlay window (macOS first)
+
+- Transparent, frameless, always-on-top window; renderer `alpha: true`, no `scene.background`.
+- **Click-through on empty pixels.** Tauri can only make the *whole* window click-through, so: Rust tracks the global cursor, the page answers "is the character under this point?" (alpha read-back or a ray cast against the model), and Rust toggles click-through to match. This is the riskiest piece: spike it first.
+- Drag the character to move the window; remember the position per monitor.
+- macOS: visible on all Spaces and over full-screen apps, no Dock icon, a menu-bar icon (show / hide, choose character, quit).
+
+*Done when:* on your Mac the character floats over the desktop, clicks on empty space reach the apps underneath, and you can drag her around.
+
+### 2. Windows, Linux and installers
+
+- The same app on Windows and Linux; per-OS click-through quirks; X11 vs Wayland limits documented.
+- Tray icon on all three, start-at-login toggle, multi-monitor and DPI scaling pass.
+- Installers built in CI on every tag: universal `.dmg` (arm64 + x64), `.msi` / `.exe`, `.AppImage` / `.deb`. One release page.
+- **Opening unsigned builds**, documented in the README:
+  - macOS: right-click the app → Open; on recent macOS, if that is not offered, System Settings → Privacy & Security → "Open Anyway". Advanced users: `xattr -dr com.apple.quarantine /Applications/OpenMate.app`.
+  - Windows: SmartScreen → "More info" → "Run anyway".
+  - Revisit signing ($99/year Apple, a Windows certificate) only if the project grows.
+
+*Done when:* one release page has installers for all three platforms and the README says how to open them.
+
+### 3. Bring your own character
+
+- **Import:** drag a `.vrm` onto the character or use a file picker; it is copied into a per-user `characters/` folder in the OS app-data directory.
+- **Character packs:** one folder or zip per character: model, `character.yaml` (name, scale, default pose), and later voicelines. Switch characters from the tray menu.
+- **Validation:** VRM 0.x vs 1.0, missing bones or expressions, very large files, with a friendly error.
+- **Model licensing:** show the VRM meta (allowed uses, attribution) on import.
+- **More formats, by effort:** generic `.glb` / `.gltf` humanoids, then evaluate MMD (`.pmx`).
+- A short guide: VRoid Studio → OpenMate.
+
+### 4. Life and behavior
+
+- Idle breathing, blinking, look-at-cursor (Rust supplies the global cursor position), random idle motions; `.vrma` animation clips.
+- Reactions: being clicked, petted, picked up (dangling while dragged), dropped.
+- Walking along the bottom of the screen, sitting on window edges. Knowing where other windows are is per-OS work: best effort, likely impossible on Wayland.
+- Behavior settings: how active she is, which monitor, hide or pause when a full-screen app is in front.
+
+### 5. Voicelines (later)
+
+- A `voicelines/` folder in the character pack plus a manifest mapping **triggers** (app start greeting, click, pet, drag, idle, time of day) to clips, each with an optional expression.
+- Playback reuses the existing volume-driven mouth.
+- Volume, mute and quiet hours from the tray.
+- Audio formats: check which ones every OS webview plays (Ogg support differs between WebKit and WebView2), or decode in Rust so every OS behaves the same.
+- Docs note: only share voice packs you have the rights to.
+
+### 6. Settings and first run
+
+- Settings window (TypeScript): character, scale, behavior, voice volume, start at login, monitor.
+- A **bundled default character** so the app works the moment it opens. Today that is pixiv's *VRM1_Constraint_Twist_Sample* (VRM Public License 1.0: redistribution and modification allowed, credit not required but given in the README).
+- No telemetry. Update checks opt-in only.
+
+### 7. Community
+
+- Character pack format spec, contributor guide, issue templates, tests for pack loading and validation.
+- Branding: MIT for OpenMate, credit Riko, avoid any "Desktop Mate" trademarks or assets in names and art.
+- Mobile (iOS / Android) out of scope.
+
+## Order of work
+
+```
+0 skeleton ──► 1 overlay (Mac) ──► 2 Windows + Linux + installers
+                    │
+                    └──► 3 character import ┐
+                         4 behavior         ├─ in parallel once the overlay exists
+                         6 settings         ┘
+                                5 voicelines (needs 3's pack format)
+                                7 community
+```
+
+## Not verified
+
+macOS window levels and Spaces behavior, unsigned-app Gatekeeper steps on the newest macOS, per-OS click-through behavior, webview audio formats and Wayland limits come from general knowledge, not from running anything here. Confirm each on real hardware in milestones 1 and 2.
