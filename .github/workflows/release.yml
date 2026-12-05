@@ -1,0 +1,59 @@
+# Push a tag like v0.1.0 (matching "version" in src-tauri/tauri.conf.json) to build
+# installers for every platform into a draft GitHub release. Publish the draft by hand.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  publish:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest      # one universal .dmg for Apple Silicon and Intel
+            args: --target universal-apple-darwin
+          - platform: windows-latest    # .msi and setup .exe
+            args: ''
+          - platform: ubuntu-22.04      # .AppImage, .deb, .rpm
+            args: ''
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Linux system libraries
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev patchelf
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - run: npm ci
+
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: OpenMate v__VERSION__
+          releaseBody: |
+            Download the installer for your system below. These builds are not signed, so your system will warn you the first time: see "Install" in the README for how to open them.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}

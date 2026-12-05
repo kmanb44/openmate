@@ -2,7 +2,45 @@
 
 An open-source desktop companion: a 3D character that lives on your desktop, on macOS, Windows and Linux, and loads your own VRM models.
 
-**Status:** early (milestone 1). She floats over your desktop in a transparent, always-on-top window; clicks on empty space go to the apps underneath. See [ROADMAP.md](ROADMAP.md).
+**Status:** early (milestone 2). She floats over your desktop in a transparent, always-on-top window; clicks on empty space go to the apps underneath. See [ROADMAP.md](ROADMAP.md).
+
+## Using her
+
+- **Left-drag** her to move her around the desktop.
+- **Right-drag** to turn her.
+- **Scroll** over her to make her bigger or smaller. Her feet stay where they are.
+- The **tray icon** (menu bar on macOS) has Show / hide, Start at login, and Quit.
+
+She remembers where you left her and how big she was.
+
+## Install
+
+Download the installer for your system from the [Releases](../../releases) page:
+
+| System | File |
+|---|---|
+| macOS (Apple Silicon and Intel) | `OpenMate_x.y.z_universal.dmg` |
+| Windows | `OpenMate_x.y.z_x64-setup.exe` or `.msi` |
+| Linux | `.AppImage` (any distro), `.deb` (Debian, Ubuntu), `.rpm` (Fedora) |
+
+### Opening it the first time
+
+OpenMate is not code-signed (signing costs money every year), so your system warns you once. The app is the same either way.
+
+**macOS:** open the `.dmg` and drag OpenMate to Applications. The first time you open it, macOS says it cannot check it for malware. Click **Done** (not Move to Trash), then open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to the OpenMate message. Confirm with your password. From then on it opens normally.
+On older macOS versions you can instead right-click the app → **Open** → **Open**.
+If you are comfortable in Terminal, this does the same: `xattr -dr com.apple.quarantine /Applications/OpenMate.app`
+
+**Windows:** if SmartScreen shows "Windows protected your PC", click **More info**, then **Run anyway**.
+
+**Linux:** for the AppImage, make it executable (`chmod +x OpenMate_*.AppImage`) and run it.
+
+### Linux notes
+
+- Needs a desktop with a compositor for transparency (GNOME, KDE Plasma and most others have one).
+- **X11** works fully.
+- **Wayland** is best effort: Wayland does not let apps read the cursor position or force themselves on top, so clicks on the empty space around her are not passed through, and she may not stay above other windows. Logging in with an "X11" or "Xorg" session gives the full experience.
+- The tray icon needs AppIndicator support (built into KDE and Ubuntu; on plain GNOME, install the "AppIndicator and KStatusNotifierItem Support" extension).
 
 ## Run it from source
 
@@ -13,9 +51,20 @@ npm install
 npm run tauri dev
 ```
 
-Drag her to move her around the desktop, right-drag to turn her, scroll to zoom. Show, hide or quit from the tray (menu-bar) icon.
+"Start at login" in a `tauri dev` run registers the development build; turn it off again before switching to an installed copy.
 
 To try your own model, replace `public/avatar.vrm` with any `.vrm` file (VRoid Studio exports work). A proper import flow is on the roadmap.
+
+### Making a release
+
+Set the same version in `src-tauri/tauri.conf.json` and `package.json`, commit, then push a matching tag:
+
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+GitHub Actions builds every installer into a **draft** release. Check it, then publish it on the Releases page.
 
 ## Credits
 

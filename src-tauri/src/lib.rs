@@ -1,6 +1,7 @@
-use tauri::menu::{Menu, MenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_window_state::StateFlags;
 
 /// Where the cursor is inside the window, in CSS pixels, or `None` when it is outside.
@@ -69,15 +70,39 @@ pub fn run() {
                 .with_state_flags(StateFlags::POSITION | StateFlags::SIZE)
                 .build(),
         )
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .invoke_handler(tauri::generate_handler![cursor_in_window, resize_by])
         .setup(|app| {
             let toggle = MenuItem::with_id(app, "toggle", "Show / hide", true, None::<&str>)?;
+            let at_login = CheckMenuItem::with_id(
+                app,
+                "at_login",
+                "Start at login",
+                true,
+                app.autolaunch().is_enabled().unwrap_or(false),
+                None::<&str>,
+            )?;
             let quit = MenuItem::with_id(app, "quit", "Quit OpenMate", true, None::<&str>)?;
+            let menu = Menu::with_items(
+                app,
+                &[&toggle, &at_login, &PredefinedMenuItem::separator(app)?, &quit],
+            )?;
             TrayIconBuilder::new()
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("OpenMate")
-                .menu(&Menu::with_items(app, &[&toggle, &quit])?)
-                .on_menu_event(|app, event| match event.id.as_ref() {
+                .menu(&menu)
+                .on_menu_event(move |app, event| match event.id.as_ref() {
+                    "at_login" => {
+                        // The menu has already flipped the tick; make the system match it,
+                        // and show the real state if that failed.
+                        let autostart = app.autolaunch();
+                        let _ = if at_login.is_checked().unwrap_or(false) {
+                            autostart.enable()
+                        } else {
+                            autostart.disable()
+                        };
+                        let _ = at_login.set_checked(autostart.is_enabled().unwrap_or(false));
+                    }
                     "toggle" => {
                         if let Some(window) = app.get_webview_window("main") {
                             if window.is_visible().unwrap_or(false) {

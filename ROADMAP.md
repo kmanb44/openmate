@@ -45,11 +45,11 @@ Each milestone is shippable on its own.
 
 *Done when:* on your Mac the character floats over the desktop, clicks on empty space reach the apps underneath, and you can drag her around.
 
-*Status:* built. Click-through works by reading back the pixel under the cursor (alpha > 0). Verified on Windows: transparent window, click-through on empty pixels, drag to move, position restored after relaunch. Verified on an Apple Silicon Mac: transparency, click-through, drag, menu-bar icon, no Dock icon, all Spaces, position memory, over full-screen apps (needed a non-activating NSPanel via `tauri-nspanel`; a plain window cannot do it). First click on her works without focusing her first (`acceptFirstMouse`); to be re-tested. Windows tray icon not yet checked.
+*Status:* built. Click-through works by reading back the pixel under the cursor (alpha > 0). Verified on Windows: transparent window, click-through on empty pixels, drag to move, position restored after relaunch. Verified on an Apple Silicon Mac: transparency, click-through, drag, menu-bar icon, no Dock icon, all Spaces, position memory, over full-screen apps (needed a non-activating NSPanel via `tauri-nspanel`; a plain window cannot do it). First click on her works without focusing her first (`acceptFirstMouse`). Windows: right-drag works right after a left-drag (the OS drag swallowed the release).
 
-Still to do in this milestone:
-- **Size without clipping:** scroll-to-zoom moves the camera inside a fixed-size window, so zooming in crops her at the edges. Scroll should resize the window instead (anchored at her feet), keeping the camera framing fixed.
-- Position is remembered as one spot, not per monitor. "Choose character" in the menu waits for milestone 3.
+**Size without clipping:** done. Scroll resizes the window instead of zooming the camera, grows from her feet, stops at the top of the screen, and the size is remembered. Verified on Windows.
+
+Left for later: "Choose character" in the menu waits for milestone 3.
 
 ### 2. Windows, Linux and installers
 
@@ -62,6 +62,9 @@ Still to do in this milestone:
   - Revisit signing ($99/year Apple, a Windows certificate) only if the project grows.
 
 *Done when:* one release page has installers for all three platforms and the README says how to open them.
+
+*Status:* built. CI builds macOS, Windows and Linux on every push; pushing a `v*` tag builds a universal `.dmg`, `.msi` / setup `.exe`, and `.AppImage` / `.deb` / `.rpm` into a draft release. Start-at-login checkbox in the tray (LaunchAgent on macOS, registry on Windows, autostart entry on Linux). The README has install and first-open steps for unsigned builds and the Linux X11 / Wayland notes. On Wayland, where the cursor cannot be read, she stays clickable instead of becoming unreachable. Multi-monitor: a saved position on a disconnected monitor is ignored, and resizing respects the monitor she is on.
+Not verified: Linux on real hardware (only CI builds it), the Windows tray icon and the start-at-login toggle on any OS, and a mixed-DPI multi-monitor setup.
 
 ### 3. Bring your own character
 
