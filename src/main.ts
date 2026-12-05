@@ -4,15 +4,19 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
-// ── Scene: white background (made transparent in milestone 1) ──
-const renderer = new THREE.WebGLRenderer({ antialias: true });
+const appWindow = getCurrentWindow();
+
+// ── Scene: transparent, so only she shows on the desktop ──
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setClearColor(0x000000, 0);
 renderer.setPixelRatio(devicePixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xffffff);
 const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.1, 20);
 const light = new THREE.DirectionalLight(0xffffff, Math.PI);
 light.position.set(1, 1, 1);
@@ -37,16 +41,53 @@ vrm.humanoid.getNormalizedBoneNode("leftUpperArm")!.rotation.z = -arm;
 vrm.humanoid.getNormalizedBoneNode("rightUpperArm")!.rotation.z = arm;
 
 // ── Camera: framed by her head height, so short and tall models look the same.
-//    Drag to rotate, right-drag to move her, scroll to zoom. She glides a little after you let go. ──
+//    Drag her to move her around the desktop, right-drag to turn her, scroll to zoom.
+//    She keeps turning a little after you let go. ──
 const headY = vrm.humanoid.getNormalizedBoneNode("head")!.getWorldPosition(new THREE.Vector3()).y;
-camera.position.set(0, headY * 0.94, headY * 1.37);
+// Whole body in view, head to feet.
+camera.position.set(0, headY * 0.6, headY * 2.3);
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.target.set(0, headY * 0.9, 0);
-controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+controls.target.set(0, headY * 0.55, 0);
+controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+controls.enablePan = false;
 controls.minDistance = 0.5;
 controls.maxDistance = 5;
 controls.enableDamping = true;
 controls.dampingFactor = 0.08; // lower = longer glide
+
+// Left-drag picks up the whole window, so she moves across the desktop.
+renderer.domElement.addEventListener("mousedown", (e) => {
+  if (e.button === 0) appWindow.startDragging();
+});
+
+// ── Click-through: clicks on empty space go to the apps underneath.
+//    A click-through window gets no mouse events, so Rust reports where the cursor is,
+//    and we check whether she is drawn on that pixel. ──
+let cursor: [number, number] | null = null;
+let cursorMoved = false;
+let clickThrough = false;
+setInterval(async () => {
+  cursor = await invoke<[number, number] | null>("cursor_in_window");
+  cursorMoved = true;
+}, 50);
+
+const gl = renderer.getContext();
+const pixel = new Uint8Array(4);
+function updateClickThrough() {
+  let onHer = false;
+  if (cursor) {
+    // Must run right after render(): the drawing is only readable until the frame ends.
+    const ratio = renderer.getPixelRatio();
+    const x = Math.floor(cursor[0] * ratio);
+    const y = renderer.domElement.height - 1 - Math.floor(cursor[1] * ratio);
+    gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    onHer = pixel[3] > 0;
+  }
+  if (clickThrough === onHer) {
+    clickThrough = !onHer;
+    appWindow.setIgnoreCursorEvents(clickThrough);
+  }
+}
 
 // ── Every frame ──
 const clock = new THREE.Clock();
@@ -54,4 +95,8 @@ renderer.setAnimationLoop(() => {
   vrm.update(clock.getDelta());
   controls.update(); // runs the glide
   renderer.render(scene, camera);
+  if (cursorMoved) {
+    cursorMoved = false;
+    updateClickThrough();
+  }
 });

@@ -2,7 +2,7 @@
 
 An open-source desktop companion: a 3D character that lives on your desktop, on macOS, Windows and Linux, and loads your own VRM models.
 
-**Status:** early skeleton (milestone 0). The character shows in a normal window; the transparent overlay comes next. See [ROADMAP.md](ROADMAP.md).
+**Status:** early (milestone 1). She floats over your desktop in a transparent, always-on-top window; clicks on empty space go to the apps underneath. See [ROADMAP.md](ROADMAP.md).
 
 ## Run it from source
 
@@ -13,7 +13,7 @@ npm install
 npm run tauri dev
 ```
 
-Drag to rotate, right-drag to move her, scroll to zoom.
+Drag her to move her around the desktop, right-drag to turn her, scroll to zoom. Show, hide or quit from the tray (menu-bar) icon.
 
 To try your own model, replace `public/avatar.vrm` with any `.vrm` file (VRoid Studio exports work). A proper import flow is on the roadmap.
 

@@ -45,6 +45,8 @@ Each milestone is shippable on its own.
 
 *Done when:* on your Mac the character floats over the desktop, clicks on empty space reach the apps underneath, and you can drag her around.
 
+*Status:* built. Click-through works by reading back the pixel under the cursor (alpha > 0). Verified on Windows: transparent window, click-through on empty pixels, drag to move, position restored after relaunch. Not yet verified: the tray icon, and everything on macOS (Spaces, full-screen apps, no Dock icon, menu-bar icon); CI only proves the macOS code compiles. Position is remembered as one spot, not per monitor; "choose character" in the menu waits for milestone 3.
+
 ### 2. Windows, Linux and installers
 
 - The same app on Windows and Linux; per-OS click-through quirks; X11 vs Wayland limits documented.
