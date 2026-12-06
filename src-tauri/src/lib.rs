@@ -1,6 +1,8 @@
 mod characters;
 mod ledges;
 mod settings;
+#[cfg(target_os = "linux")]
+mod x11;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -253,7 +255,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         app,
         "hide_for_fullscreen",
         "Hide during full-screen apps",
-        cfg!(any(windows, target_os = "macos")),
+        true,
         saved.hide_for_fullscreen,
         None::<&str>,
     )?)?;

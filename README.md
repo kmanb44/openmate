@@ -9,10 +9,9 @@ An open-source desktop companion: a 3D character that lives on your desktop, on 
 - **Left-drag** her to move her around the desktop.
 - **Right-drag** to turn her.
 - **Scroll** over her to make her bigger or smaller. Her feet stay where they are.
-- The **tray icon** (menu bar on macOS) has Show / hide, Character, Walk around, Start at login, and Quit.
-
-- **Click** her and she smiles; carry her and she swings; stroke the cursor back and forth over her head to pet her. She watches your cursor, breathes, blinks, and now and then stretches or takes a little walk (tray → **Walk around** turns walking off).
-- **Drop her on top of another window** (her seat or feet near its top edge) and she sits on it, moving with it, until you pick her up or the window closes (then she falls). Windows and macOS only for now.
+- **Click** her and she smiles; carry her and she swings; stroke the cursor back and forth over her head to pet her. She watches your cursor, breathes, blinks, and now and then stretches, walks, or plays one of her character's animation clips.
+- **Drop her on top of another window** (her seat or feet near its top edge) and she sits on it, moving with it, until you pick her up or the window closes (then she falls). Let go of her in mid-air and she falls to the window edge below or the bottom of the screen. Now and then she climbs onto a nearby window by herself, and hops down again. (Windows, macOS, and Linux on X11.)
+- The **tray icon** (menu bar on macOS) has Show / hide, Character, **Behavior** (walk and climb, fall when dropped, Calm / Normal / Lively, hide during full-screen apps), **Move to** (another screen), Start at login, and Quit.
 
 She remembers where you left her and how big she was.
 

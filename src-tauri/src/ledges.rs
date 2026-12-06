@@ -284,17 +284,42 @@ mod mac {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+/// Visible, normal app windows other than hers, front to back (X11 only; none on Wayland).
+#[cfg(target_os = "linux")]
+fn others_front_to_back(own: &WebviewWindow) -> Vec<Window> {
+    let own_rect = match (own.outer_position(), own.outer_size()) {
+        (Ok(p), Ok(s)) => Some(Rect { left: p.x, top: p.y, right: p.x + s.width as i32, bottom: p.y + s.height as i32 }),
+        _ => None,
+    };
+    crate::x11::windows_front_to_back(std::process::id(), own_rect)
+        .into_iter()
+        .map(|(id, rect)| Window { id, rect })
+        .collect()
+}
+
+/// Where a window is right now, or `None` once it is closed, hidden or minimized.
+#[cfg(target_os = "linux")]
+pub fn rect(id: u64, _scale: f64) -> Option<Rect> {
+    crate::x11::rect(id)
+}
+
+/// The app window in front (the one you are using), if it is not hers.
+#[cfg(target_os = "linux")]
+pub fn front_window(_own: &WebviewWindow) -> Option<Rect> {
+    crate::x11::active_window(std::process::id())
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn others_front_to_back(_own: &WebviewWindow) -> Vec<Window> {
     Vec::new()
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn rect(_id: u64, _scale: f64) -> Option<Rect> {
     None
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 pub fn front_window(_own: &WebviewWindow) -> Option<Rect> {
     None
 }
