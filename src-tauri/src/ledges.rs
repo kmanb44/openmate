@@ -89,6 +89,41 @@ fn has_edge_at(ledges: &[Ledge], id: u64, x: i32) -> bool {
     ledges.iter().any(|l| l.id == id && l.left <= x && x <= l.right)
 }
 
+/// After a crash or a forced kill her old tray icon stays until the mouse passes over it, because
+/// only then does Windows notice its app is gone. So pass over the tray icons for it, without
+/// touching the real mouse. Windows 10's tray; Windows 11 has no such toolbars, so nothing happens.
+#[cfg(windows)]
+pub fn clear_dead_tray_icons() {
+    use std::ptr::null;
+    use windows_sys::w;
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowExW, FindWindowW, GetClientRect, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_MOUSEMOVE,
+    };
+    const STEP: usize = 12; // well under the size of an icon
+    // Wait for each one: adding her new icon while the old one is still going away can lose the new
+    // one. The timeout is so a hung taskbar cannot hold her up.
+    unsafe {
+        let child = |parent, class| FindWindowExW(parent, std::ptr::null_mut(), class, null());
+        let taskbar = FindWindowW(w!("Shell_TrayWnd"), null());
+        let pager = child(child(taskbar, w!("TrayNotifyWnd")), w!("SysPager"));
+        let overflow = FindWindowW(w!("NotifyIconOverflowWindow"), null());
+        let toolbars: [HWND; 2] = [child(pager, w!("ToolbarWindow32")), child(overflow, w!("ToolbarWindow32"))];
+        for toolbar in toolbars {
+            let mut size = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if toolbar.is_null() || GetClientRect(toolbar, &mut size) == 0 {
+                continue;
+            }
+            for y in (0..size.bottom as usize).step_by(STEP) {
+                for x in (0..size.right as usize).step_by(STEP) {
+                    let mut result = 0;
+                    SendMessageTimeoutW(toolbar, WM_MOUSEMOVE, 0, (y << 16 | x) as isize, SMTO_ABORTIFHUNG, 100, &mut result);
+                }
+            }
+        }
+    }
+}
+
 /// Whether the main mouse button is down, anywhere on the screen. `None` if this system cannot
 /// tell (Wayland). The primary button, so it stays right when left and right are swapped.
 #[cfg(windows)]

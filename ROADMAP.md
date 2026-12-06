@@ -144,7 +144,7 @@ Not verified: the tray's Voice menu by hand, macOS, Linux audio (CI only compile
 
 Verified by you: tested by hand on the Mac, and it works.
 
-Quitting on Windows: Quit removes the tray icon (Explorer's icon count measured 30, 31 while running, 30 after, twice). Only ending the process by force leaves a dead icon until the mouse passes over it (31 after a kill), and no app can prevent that, since it gets no chance to clean up. `tauri dev` does this on every rebuild, so dead icons pile up during development, not for people who use Quit. A crash or an installer closing her could leave one.
+Quitting on Windows: Quit removes the tray icon (Explorer's icon count measured 30, 31 while running, 30 after, twice). Ending the process by force (a crash, Task Manager, `tauri dev` rebuilding) leaves a dead icon until the mouse passes over it, because she gets no chance to clean up. So at startup she passes over the tray's icons with mouse messages, without moving the real mouse, which clears any dead ones (`clear_dead_tray_icons`). It waits for each message before adding her new icon: doing it without waiting lost the new icon. Other apps' icons see the same harmless hover a passing mouse would give them. Measured 3 times with a forced kill, then a relaunch, then a normal close: 30, 31 running, 31 dead, 31 running, 30. Windows 11's tray has no such toolbars, so there it does nothing and a dead icon stays until hovered; not run on Windows 11.
 
 Not verified: clicking the items in the real tray menu on Windows, the ticks and the menu following hand edits on Windows, how Balanced and Battery saver feel when she follows a moving window, Linux (CI only compiles it), and screens above 60 Hz.
 
