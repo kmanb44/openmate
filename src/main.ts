@@ -5,6 +5,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { bringToLife } from "./life";
 
@@ -68,7 +69,11 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.08; // lower = longer glide
 
 // Breathing, blinking, looking at the cursor and reacting to clicks and being carried.
-const life = bringToLife(vrm, camera, headY);
+const life = bringToLife(vrm, camera, headY, {
+  walkBy: (dx) => invoke<boolean>("walk_by", { dx }),
+});
+invoke<boolean>("walk_enabled").then(life.setWalkAllowed);
+listen<boolean>("walk", ({ payload }) => life.setWalkAllowed(payload));
 appWindow.onMoved(({ payload }) => life.windowMoved(payload.x / devicePixelRatio, payload.y / devicePixelRatio));
 
 // Left-drag picks up the whole window, so she moves across the desktop.

@@ -87,8 +87,11 @@ Verified by you: importing a character downloaded from VRoid Hub (VRM 1.0) worke
 
 *Status:* first slice built (`src/life.ts`), all procedural, so it works on any VRM without animation files. She breathes, sways a little and blinks every 2 to 6 seconds (sometimes twice). Her head and eyes follow the cursor anywhere on the screen (Rust now reports the cursor outside her window too); after 6 seconds without cursor movement she glances around and back at you. A click makes her smile with a little hop; carrying her makes her swing like a pendulum against the direction you move her, with legs dangling, arms lifted and a surprised face; she bobs when set down. Without a cursor (Wayland) she glances around instead of following it.
 How "carried" is detected: the window moving, not the mouse button (the OS drag swallows the release on Windows). So holding her still in mid-air for 0.3 s counts as setting her down, and she swings again once you move.
-Verified here on Windows: looking left / right / up, the click smile, the swing while carried. Not verified: macOS (the panel drag must report window moves), Linux, VRM 0.x models (bone directions are flipped for them in code, untested).
-Still to do: petting, random idle motions and `.vrma` clips, walking along the screen bottom, sitting on window edges, behavior settings.
+Verified here on Windows: looking left / right / up, the click smile, the swing while carried. Verified by you on macOS: the first slice works.
+
+*Second slice:* **petting** (stroke the cursor back and forth over the top of her head: she tilts into it with eyes closed, or smiles if the model has no "relaxed" expression); **things she does on her own** every 15 to 40 seconds when nothing else is going on: a stretch, a head tilt with a smile, a lean to one side, or a **walk** of a few hundred pixels left or right at her current height. Walking turns her toward where she is going and back to you after; Rust moves the window and keeps her inside the monitor's work area (she stops at the screen edge, never under the taskbar / Dock). Tray → **Walk around** turns walking off; it is saved in `settings.toml` (which now holds all settings, not only the character). No walking on Wayland, where the window cannot be moved.
+Verified here on Windows: petting, a stretch, walks in both directions with stepping legs. Not verified: macOS and Linux for this slice, VRM 0.x models.
+Still to do: `.vrma` clips, sitting on window edges, walking along the bottom of the screen on its own (today she walks at whatever height you left her), the rest of the behavior settings (how active she is, which monitor, pausing for full-screen apps).
 
 ### 5. Voicelines (later)
 

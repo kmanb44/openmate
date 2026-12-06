@@ -1,4 +1,5 @@
 mod characters;
+mod settings;
 
 use std::path::PathBuf;
 
@@ -6,7 +7,7 @@ use tauri::ipc::Response;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{
-    AppHandle, DragDropEvent, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent,
+    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -52,6 +53,27 @@ fn resize_by(window: WebviewWindow, factor: f64) -> tauri::Result<()> {
     window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32))
 }
 
+/// One step of walking: move her window sideways by `dx` physical pixels, staying inside
+/// her monitor's work area (above the taskbar / Dock). Returns false once she reaches an edge.
+#[tauri::command]
+fn walk_by(window: WebviewWindow, dx: i32) -> tauri::Result<bool> {
+    let pos = window.outer_position()?;
+    let width = window.outer_size()?.width as i32;
+    let Some(monitor) = window.current_monitor()? else { return Ok(false) };
+    let area = monitor.work_area();
+    let min = area.position.x;
+    let max = (area.position.x + area.size.width as i32 - width).max(min);
+    let x = (pos.x + dx).clamp(min, max);
+    window.set_position(PhysicalPosition::new(x, pos.y))?;
+    Ok(x == pos.x + dx)
+}
+
+/// Whether she may walk around on her own (tray → Walk around).
+#[tauri::command]
+fn walk_enabled(app: AppHandle) -> bool {
+    settings::load(&app).walk
+}
+
 /// The chosen character's model file. Empty for the built-in character:
 /// the page then loads the model bundled with the app.
 #[tauri::command]
@@ -87,6 +109,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &MenuItem::with_id(app, "toggle", "Show / hide", true, None::<&str>)?,
             &character_menu,
+            &CheckMenuItem::with_id(app, "walk", "Walk around", true, settings::load(app).walk, None::<&str>)?,
             &CheckMenuItem::with_id(app, "at_login", "Start at login", true, at_login, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit OpenMate", true, None::<&str>)?,
@@ -119,6 +142,14 @@ fn on_menu(app: &AppHandle, id: &str) {
                 autostart.enable()
             };
             refresh_menu(app); // shows the real state, even if the change failed
+        }
+        "walk" => {
+            let mut saved = settings::load(app);
+            saved.walk = !saved.walk;
+            if settings::save(app, &saved).is_ok() {
+                let _ = app.emit("walk", saved.walk);
+            }
+            refresh_menu(app);
         }
         "import" => pick_and_import(app),
         "remove" => confirm_remove(app),
@@ -286,7 +317,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model])
+        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, walk_enabled, walk_by])
         // Drop a .vrm file or a .zip character pack onto her to import it.
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {

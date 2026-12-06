@@ -1,5 +1,6 @@
 // Her body language: breathing, blinking, looking at the cursor, glancing around when you
-// are away, a little hop when clicked, swinging while carried, and a bob when set down.
+// are away, a little hop when clicked, leaning into it when you pet her head, swinging
+// while carried, a bob when set down, now and then a stretch or a little walk.
 // Everything is procedural, so it works on any VRM model without animation files.
 import * as THREE from "three";
 import type { VRM, VRMHumanBoneName } from "@pixiv/three-vrm";
@@ -10,8 +11,21 @@ const LAND_AFTER = 0.3;
 const CLICK_AFTER = 0.35;
 /** With no cursor movement for this long, she starts glancing around, in seconds. */
 const IDLE_AFTER = 6;
+/** Time between things she does on her own (a stretch, a walk), in seconds. */
+const ACT_EVERY = [15, 40];
+/** Walking speed, in head heights per second, and steps per second. */
+const WALK_SPEED = 0.3;
+const STEPS_PER_SECOND = 1.6;
 
-export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: number) {
+type Motion = "stretch" | "tilt" | "lean";
+const MOTION_LENGTH: Record<Motion, number> = { stretch: 3, tilt: 2.5, lean: 3 };
+
+export interface LifeOptions {
+  /** Move her window sideways by whole physical pixels; resolves false at a screen edge. */
+  walkBy(dx: number): Promise<boolean>;
+}
+
+export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: number, options: LifeOptions) {
   // rotateVRM0 turns VRM 0.x models around, which flips their bones' x and z axes.
   const s = vrm.meta.metaVersion === "0" ? -1 : 1;
   const bone = (name: VRMHumanBoneName) => vrm.humanoid.getNormalizedBoneNode(name);
@@ -25,9 +39,12 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   const lowerLegs = [bone("leftLowerLeg"), bone("rightLowerLeg")];
 
   const expressions = vrm.expressionManager;
+  const hasExpression = (name: string) => !!expressions?.getExpression(name);
   const setExpression = (name: string, weight: number) => {
-    if (expressions?.getExpression(name)) expressions.setValue(name, weight);
+    if (hasExpression(name)) expressions!.setValue(name, weight);
   };
+  // Eyes closed in contentment while petted; models without "relaxed" smile instead.
+  const petFace = hasExpression("relaxed") ? "relaxed" : "happy";
 
   // She hangs from a point at head height, so she swings like she is held up there.
   const holder = new THREE.Group();
@@ -35,6 +52,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   vrm.scene.parent!.add(holder);
   holder.add(vrm.scene);
   vrm.scene.position.y = -headY;
+  const baseYaw = vrm.scene.rotation.y; // VRM 0.x models are already turned around
 
   // Her eyes follow this point (three-vrm moves them within the model's own limits).
   const lookPoint = new THREE.Object3D();
@@ -42,6 +60,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   if (vrm.lookAt) vrm.lookAt.target = lookPoint;
 
   let t = 0;
+  const ease = (dt: number, rate: number) => 1 - Math.exp(-dt * rate);
 
   // Blinking: every 2 to 6 seconds, sometimes twice.
   let nextBlink = 2;
@@ -55,6 +74,12 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   const smoothLook = new THREE.Vector3(0, headY, 10);
   let headYaw = 0;
   let headPitch = 0;
+
+  // Petting: the cursor strokes back and forth over her head.
+  let strokeDir = 0;
+  let strokeX = 0;
+  const strokes: number[] = []; // times the stroke changed direction
+  let petWeight = 0;
 
   // Being carried: the window moves while she is held.
   let held = false;
@@ -74,6 +99,17 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   let bobSpeed = 0;
   let happyAt = -Infinity;
 
+  // Things she does on her own.
+  let walkAllowed = true;
+  let nextAct = ACT_EVERY[0];
+  let motion: { kind: Motion; start: number } | null = null;
+  let walk: { dir: 1 | -1; left: number } | null = null; // left: pixels still to go
+  let walkWeight = 0;
+  let walkPhase = 0;
+  let stepRemainder = 0;
+  let stepInFlight = false;
+  let bodyYaw = 0;
+
   const v = new THREE.Vector3();
   const headWorld = new THREE.Vector3();
   const right = new THREE.Vector3();
@@ -81,16 +117,30 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   const toward = new THREE.Vector3();
   const swingAxis = new THREE.Vector3();
 
+  /** Screen pixel of a world point. */
+  const toPixel = (p: THREE.Vector3): [number, number] => {
+    v.copy(p).project(camera);
+    return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight];
+  };
+
   return {
     /** The left button went down on her: a click, or the start of carrying her. */
     pressed() {
       pressedAt = t;
       pressMoved = false;
+      walk = null;
+      motion = null;
     },
 
     /** The window is being resized; its position changes too, but she is not being carried. */
     resizing() {
       ignoreMovesUntil = t + 0.4;
+    },
+
+    /** Whether she may walk around on her own (tray → Walk around). */
+    setWalkAllowed(allowed: boolean) {
+      walkAllowed = allowed;
+      if (!allowed) walk = null;
     },
 
     /** The window moved to this position, in logical pixels. */
@@ -101,7 +151,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       }
       lastPos = [x, y];
       lastPosAt = t;
-      if (t < ignoreMovesUntil) return;
+      if (t < ignoreMovesUntil || walk) return;
       held = true;
       lastMove = t;
       if (pressedAt !== null) pressMoved = true;
@@ -110,9 +160,8 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
     /** Call every frame before vrm.update. `cursor` is relative to the window, in CSS pixels. */
     update(dt: number, cursor: [number, number] | null) {
       t += dt;
-      const ease = (rate: number) => 1 - Math.exp(-dt * rate);
 
-      // ── Reactions ──
+      // ── Clicks, carrying, landing ──
       if (pressedAt !== null && !pressMoved && t - pressedAt > CLICK_AFTER) {
         pressedAt = null;
         happyAt = t;
@@ -124,7 +173,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
         bobSpeed -= headY * 0.25; // settles onto her feet
       }
       if (t - lastPosAt > 0.08) velocityX *= Math.exp(-dt * 20);
-      heldWeight += ((held ? 1 : 0) - heldWeight) * ease(10);
+      heldWeight += ((held ? 1 : 0) - heldWeight) * ease(dt, 10);
 
       // Swing: a damped spring whose rest angle trails the way she is carried.
       const swingTarget = held ? THREE.MathUtils.clamp(-velocityX * 0.0004, -0.25, 0.25) : 0;
@@ -136,35 +185,124 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
 
       bobSpeed += (-120 * bob - 10 * bobSpeed) * dt;
       bob += bobSpeed * dt;
-      holder.position.y = headY + bob;
 
-      // ── Breathing and a slow sway ──
+      // ── Where things are on screen ──
+      head.getWorldPosition(headWorld);
+      const headPx = toPixel(headWorld);
+      const distance = camera.position.distanceTo(headWorld);
+      const metresPerPixel = (2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
+      camera.matrixWorld.extractBasis(right, up, toward);
+
+      // ── Petting: two or more changes of direction within a second, over the top of her head ──
+      const happy = happyEnvelope(t - happyAt);
+      if (cursor && !held) {
+        const onHead =
+          Math.hypot(cursor[0] - headPx[0], cursor[1] - (headPx[1] - (0.06 * headY) / metresPerPixel)) <
+          (0.1 * headY) / metresPerPixel;
+        const moved = cursor[0] - strokeX;
+        if (onHead && Math.abs(moved) > 3) {
+          const dir = Math.sign(moved);
+          if (strokeDir !== 0 && dir !== strokeDir) strokes.push(t);
+          strokeDir = dir;
+          strokeX = cursor[0];
+        } else if (!onHead) {
+          strokeDir = 0;
+          strokeX = cursor[0];
+        }
+      }
+      while (strokes.length && t - strokes[0] > 1) strokes.shift();
+      const petting = strokes.length >= 2;
+      petWeight += ((petting ? 1 : 0) - petWeight) * ease(dt, petting ? 4 : 1.5);
+
+      // ── Things she does on her own ──
+      const busy = held || happy > 0 || petWeight > 0.1 || pressedAt !== null;
+      if (busy) nextAct = Math.max(nextAct, t + 5);
+      if (!busy && !walk && !motion && t > nextAct) {
+        nextAct = t + ACT_EVERY[0] + Math.random() * (ACT_EVERY[1] - ACT_EVERY[0]);
+        // Walking needs the cursor too: without it (Wayland) the window cannot be moved either.
+        if (walkAllowed && lastCursor && Math.random() < 0.5) {
+          walk = { dir: Math.random() < 0.5 ? -1 : 1, left: 150 + Math.random() * 350 };
+        } else {
+          const kinds: Motion[] = ["stretch", "tilt", "lean"];
+          motion = { kind: kinds[Math.floor(Math.random() * kinds.length)], start: t };
+        }
+      }
+      const motionTime = motion ? t - motion.start : 0;
+      if (motion && motionTime > MOTION_LENGTH[motion.kind]) motion = null;
+      const m = (kind: Motion) => (motion?.kind === kind ? envelope(motionTime, MOTION_LENGTH[kind]) : 0);
+      const stretch = m("stretch");
+      const tiltMotion = m("tilt");
+      const lean = m("lean");
+
+      // Walking: turn toward the way she goes, walk, turn back to you.
+      const sideYaw = walk ? Math.atan2(walk.dir * right.x, walk.dir * right.z) * 0.8 : 0;
+      bodyYaw += wrapAngle(sideYaw - bodyYaw) * ease(dt, 5);
+      vrm.scene.rotation.y = baseYaw + bodyYaw;
+      const facing = walk && Math.abs(wrapAngle(sideYaw - bodyYaw)) < 0.15;
+      walkWeight += ((facing ? 1 : 0) - walkWeight) * ease(dt, 6);
+      if (walkWeight > 0.01) walkPhase += dt * Math.PI * 2 * STEPS_PER_SECOND * 0.5;
+      if (walk && facing) {
+        const pixels = ((WALK_SPEED * headY) / metresPerPixel) * dt * walkWeight;
+        walk.left -= pixels;
+        stepRemainder += walk.dir * pixels * devicePixelRatio;
+        const step = Math.trunc(stepRemainder);
+        if (walk.left <= 0) walk = null;
+        else if (step !== 0 && !stepInFlight) {
+          stepRemainder -= step;
+          stepInFlight = true;
+          ignoreMovesUntil = t + 0.5;
+          const going = walk;
+          options.walkBy(step).then(
+            (free) => {
+              stepInFlight = false;
+              if (!free && walk === going) walk = null; // reached the edge of the screen
+            },
+            () => {
+              stepInFlight = false;
+              walk = null;
+            },
+          );
+        }
+      }
+      if (!walk) stepRemainder = 0;
+      const stride = Math.sin(walkPhase) * walkWeight;
+      const knee = (side: number) => Math.max(0, side * Math.cos(walkPhase)) * walkWeight;
+
+      holder.position.y = headY + bob + 0.012 * headY * Math.abs(Math.sin(walkPhase)) * walkWeight;
+
+      // ── Body: breathing, sway, and whatever she is doing ──
       const breath = Math.sin((t * Math.PI * 2) / 4);
       const sway = Math.sin((t * Math.PI * 2) / 7);
-      spine.rotation.set(s * -0.012 * breath, 0, s * 0.015 * sway);
-      chest?.rotation.set(s * -0.01 * breath, 0, 0);
-      shoulders[0]?.rotation.set(0, 0, s * 0.02 * breath);
-      shoulders[1]?.rotation.set(0, 0, s * -0.02 * breath);
+      spine.rotation.set(s * (-0.012 * breath - 0.1 * stretch), 0, s * (0.015 * sway + 0.08 * lean));
+      chest?.rotation.set(s * -0.01 * breath, 0, s * 0.04 * lean);
+      shoulders[0]?.rotation.set(0, 0, s * (0.02 * breath + 0.1 * stretch));
+      shoulders[1]?.rotation.set(0, 0, s * (-0.02 * breath - 0.1 * stretch));
 
-      // Arms down, lifted a little while she is carried.
-      const arm = s * (1.3 - 0.35 * heldWeight);
-      upperArms[0].rotation.set(0, 0, -arm);
-      upperArms[1].rotation.set(0, 0, arm);
-      // Legs dangle forward with bent knees while she is carried.
-      for (const leg of upperLegs) leg?.rotation.set(s * -0.15 * heldWeight, 0, 0);
-      for (const leg of lowerLegs) leg?.rotation.set(s * 0.3 * heldWeight, 0, 0);
+      // Arms down; lifted a little while carried, overhead in a stretch, swinging while walking.
+      const arm = s * (1.3 - 0.35 * heldWeight - 1.9 * stretch);
+      upperArms[0].rotation.set(s * 0.25 * stride, 0, -arm);
+      upperArms[1].rotation.set(s * -0.25 * stride, 0, arm);
+      // Legs dangle forward with bent knees while carried, and step while walking.
+      upperLegs[0]?.rotation.set(s * (-0.15 * heldWeight - 0.35 * stride), 0, 0);
+      upperLegs[1]?.rotation.set(s * (-0.15 * heldWeight + 0.35 * stride), 0, 0);
+      lowerLegs[0]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(1)), 0, 0);
+      lowerLegs[1]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(-1)), 0, 0);
 
       // ── Where she looks ──
       if (cursor && (!lastCursor || Math.hypot(cursor[0] - lastCursor[0], cursor[1] - lastCursor[1]) > 2)) {
         lastCursor = cursor;
         cursorMovedAt = t;
       }
-      head.getWorldPosition(headWorld);
-      v.copy(headWorld).project(camera);
-      const headPx = [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight];
       let dx: number;
       let dy: number;
-      if (cursor && t - cursorMovedAt < IDLE_AFTER) {
+      if (walk) {
+        // Where she is going.
+        dx = walk.dir * 600;
+        dy = 150;
+      } else if (petWeight > 0.3 || stretch > 0) {
+        dx = 0; // at you, eyes mostly closed anyway
+        dy = 0;
+      } else if (cursor && t - cursorMovedAt < IDLE_AFTER) {
         dx = cursor[0] - headPx[0];
         dy = cursor[1] - headPx[1];
       } else {
@@ -181,30 +319,30 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       }
       // Treat the screen as a sheet in front of her, as far away as the camera,
       // with pixels at the size they have where her head is.
-      const distance = camera.position.distanceTo(headWorld);
-      const metresPerPixel = (2 * distance * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / innerHeight;
-      camera.matrixWorld.extractBasis(right, up, toward);
       v.copy(headWorld)
         .addScaledVector(right, dx * metresPerPixel)
         .addScaledVector(up, -dy * metresPerPixel)
         .addScaledVector(toward, distance);
-      smoothLook.lerp(v, ease(8));
+      smoothLook.lerp(v, ease(dt, 8));
       lookPoint.position.copy(smoothLook);
 
       // The head turns part of the way; the eyes do the rest.
       v.subVectors(smoothLook, headWorld);
-      const yaw = THREE.MathUtils.clamp(Math.atan2(v.x, v.z), -0.8, 0.8) * 0.6;
+      const yaw = THREE.MathUtils.clamp(wrapAngle(Math.atan2(v.x, v.z) - bodyYaw), -0.8, 0.8) * 0.6;
       const pitch = THREE.MathUtils.clamp(Math.atan2(v.y, Math.hypot(v.x, v.z)), -0.5, 0.5) * 0.6;
-      headYaw += (yaw - headYaw) * ease(6);
-      headPitch += (pitch - headPitch) * ease(6);
-      const happy = happyEnvelope(t - happyAt);
-      const tilt = s * (-0.01 * sway + 0.12 * happy);
+      headYaw += (yaw - headYaw) * ease(dt, 6);
+      headPitch += (pitch - headPitch) * ease(dt, 6);
+      // Tilts: a sway, a happy tilt after a click, leaning into a petting hand, an idle tilt.
+      const tilt = s * (-0.01 * sway + 0.12 * happy + 0.15 * petWeight + 0.2 * tiltMotion - 0.06 * lean);
+      const lift = 0.25 * stretch - 0.1 * petWeight; // head back in a stretch, down into a pet
       const headShare = neck ? 0.6 : 1;
-      neck?.rotation.set(s * -headPitch * 0.4, headYaw * 0.4, 0);
-      head.rotation.set(s * -headPitch * headShare, headYaw * headShare, tilt);
+      neck?.rotation.set(s * -(headPitch + lift) * 0.4, headYaw * 0.4, 0);
+      head.rotation.set(s * -(headPitch + lift) * headShare, headYaw * headShare, tilt);
 
       // ── Face ──
-      setExpression("happy", happy);
+      const content = Math.max(petWeight, 0.8 * stretch);
+      setExpression("happy", Math.max(happy, 0.4 * tiltMotion, petFace === "happy" ? content : 0));
+      if (petFace === "relaxed") setExpression("relaxed", content * (1 - happy));
       setExpression("surprised", 0.5 * heldWeight * (1 - happy));
       if (t > nextBlink) {
         blinkStart = t;
@@ -220,4 +358,15 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
 function happyEnvelope(since: number) {
   if (since < 0 || since > 1.6) return 0;
   return Math.min(since / 0.15, 1, (1.6 - since) / 0.4);
+}
+
+/** 0 → 1 → 0 over `length` seconds, easing in and out over the first and last 30%. */
+function envelope(time: number, length: number) {
+  const x = Math.min(time / (length * 0.3), 1, (length - time) / (length * 0.3));
+  return x <= 0 ? 0 : x * x * (3 - 2 * x);
+}
+
+/** An angle in −π..π. */
+function wrapAngle(a: number) {
+  return Math.atan2(Math.sin(a), Math.cos(a));
 }

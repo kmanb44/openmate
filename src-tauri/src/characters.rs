@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
+use crate::settings;
+
 pub const BUILT_IN: &str = "built-in";
 const BUILT_IN_NAME: &str = "Default (pixiv sample)";
 const MAX_BYTES: u64 = 300 * 1024 * 1024;
@@ -20,11 +22,6 @@ const REQUIRED_BONES: [&str; 5] = ["hips", "spine", "head", "leftUpperArm", "rig
 #[derive(Serialize, Deserialize)]
 struct Manifest {
     name: String,
-}
-
-#[derive(Serialize, Deserialize, Default)]
-struct Settings {
-    character: Option<String>,
 }
 
 pub struct Character {
@@ -42,10 +39,6 @@ pub struct VrmInfo {
 
 pub fn folder(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("characters"))
-}
-
-fn settings_file(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("settings.toml"))
 }
 
 /// The built-in character first, then the imported ones by name.
@@ -86,22 +79,16 @@ pub fn model_path(app: &AppHandle, id: &str) -> Option<PathBuf> {
 
 /// The chosen character, or the built-in one if none was chosen or it was deleted.
 pub fn selected(app: &AppHandle) -> String {
-    let saved = settings_file(app)
-        .ok()
-        .and_then(|path| fs::read_to_string(path).ok())
-        .and_then(|text| toml::from_str::<Settings>(&text).ok())
-        .and_then(|settings| settings.character);
-    match saved {
+    match settings::load(app).character {
         Some(id) if model_path(app, &id).is_some() => id,
         _ => BUILT_IN.into(),
     }
 }
 
 pub fn select(app: &AppHandle, id: &str) -> Result<(), String> {
-    let path = settings_file(app)?;
-    fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-    let text = toml::to_string(&Settings { character: Some(id.into()) }).map_err(|e| e.to_string())?;
-    fs::write(path, text).map_err(|e| e.to_string())
+    let mut saved = settings::load(app);
+    saved.character = Some(id.into());
+    settings::save(app, &saved)
 }
 
 /// A character being imported: copied or unpacked into a hidden folder next to the real
