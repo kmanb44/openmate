@@ -70,6 +70,6 @@ Give a trigger several lines and she picks one at random, without repeating the 
 
 The importer points out problems in `voicelines.toml`, such as missing files. To add voicelines to a character you already imported, put them in her folder (Tray → **Character** → **Open characters folder**). A new `voicelines.toml` is read the next time she would speak. A file that cannot be decoded stays silent.
 
-Tray → **Voice** has mute, volume and quiet hours. Quiet hours start at 22:00 and end at 07:00 by default. To change them, edit `quiet_from` and `quiet_to` under `[voice]` in `settings.toml` in the app's data folder, the folder that also holds `characters`.
+Tray → **Voice** has mute, volume and quiet hours. Quiet hours start at 22:00 and end at 07:00 by default. To change them, choose **Edit quiet times…** just below, which opens `settings.toml`, and change `quiet_from` and `quiet_to` under `[voice]`. They apply when you save, and a mistake in the file is pointed out at once.
 
 **Only share voice packs you have the rights to.** That means your own recordings, or recordings whose voice actor and rights holder allow it. Clips cut from games, anime or other media usually do not qualify, and neither does a real person's voice without their permission, whether recorded or AI-generated.

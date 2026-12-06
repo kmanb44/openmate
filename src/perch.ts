@@ -29,6 +29,7 @@ export interface Behavior {
   walk: boolean;
   gravity: boolean;
   activity: Activity;
+  performance: "saver" | "balanced" | "smoothest";
 }
 
 /** How far from an edge she can be dropped and still sit on it, in CSS pixels. */
@@ -48,7 +49,7 @@ export function createPerch(life: Life) {
   const look = () => invoke<Surroundings>("surroundings");
   const moveTo = (x: number, y: number) => invoke("move_to", { x: Math.round(x), y: Math.round(y) });
 
-  let behavior: Behavior = { walk: true, gravity: true, activity: "normal" };
+  let behavior: Behavior = { walk: true, gravity: true, activity: "normal", performance: "balanced" };
   // The window she sits on. Rust keeps her on it.
   let seat: { id: number } | null = null;
   let moveId = 0; // each fall or jump; a new one, or picking her up, ends the one before
@@ -260,7 +261,13 @@ export function createPerch(life: Life) {
       moveId++;
       inAir = false;
       if (seat) standUp();
-      setTimeout(landed, 300);
+      setTimeout(async () => {
+        // A smaller window can leave her feet below the bottom of the screen: lift her back up.
+        const [around, pos] = await Promise.all([look(), appWindow.outerPosition()]);
+        const below = pos.y + life.body().feetY * devicePixelRatio - around.floor;
+        if (below > 0) await moveTo(pos.x, pos.y - below);
+        landed();
+      }, 300);
     },
     setBehavior(b: Behavior) {
       if (b.activity !== behavior.activity) {

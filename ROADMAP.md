@@ -7,7 +7,7 @@ Starting point: the MIT-licensed Riko 50K snapshot. Only the avatar viewer carri
 ## Decisions
 
 1. **Shell: Tauri v2.** Small installers; transparent, frameless, always-on-top windows on all three OSes.
-2. **Rust first.** Window behavior, click-through, tray, file handling, character packs and audio decisions live in Rust. **TypeScript only where it is much more convenient**: the avatar page (three.js + three-vrm) and the settings UI.
+2. **Rust first.** Window behavior, click-through, tray, file handling, character packs and audio decisions live in Rust. **TypeScript only where it is much more convenient**: the avatar page (three.js + three-vrm) and the help window. There is no settings window: every choice is in the tray, and rarer ones are in `settings.toml`.
 3. **No AI.** The Python pipeline (`main.py`, the `riko/` package: speech recognition, LLM, TTS, the local web server, chat history) is not carried over. No microphone, no API keys, no network needed: the app works offline.
 4. **Fresh `openmate` repo**, with Riko's viewer code copied in under its MIT notice.
 5. **Unsigned builds**, likely for good. Document how to open them on each OS (see milestone 2).
@@ -124,7 +124,7 @@ Verified here on Windows: falling when let go in mid-air; a full climb cycle wit
 
 **Behavior:** the page reports what happened and Rust picks a line, not the last one again unless it is the only one. She never talks over herself: triggers are ignored while a line plays and for 1 s after. Rust works out the loudness every 30 ms and sends it to the page, which opens the `aa` expression to match and holds the line's expression. The usual faces no longer shut her mouth (`overrideMouth` is off for them), so her lips still move while she smiles. Idle lines come every 300–900, 120–420 or 45–150 s (Calm, Normal, Lively). Hiding her stops the line and keeps her silent until she is shown again.
 
-**Tray → Voice:** Mute; volume 25 / 50 / 75 / 100% (75 by default, on a curve, so 50% sounds about half as loud); Quiet hours on or off (off by default, 22:00–07:00). Other times go in `settings.toml` (`quiet_from`, `quiet_to`) until the settings window.
+**Tray → Voice:** Mute; volume 25 / 50 / 75 / 100% (75 by default, on a curve, so 50% sounds about half as loud); Quiet hours on or off (off by default, 22:00–07:00). Other times go in `settings.toml` (`quiet_from`, `quiet_to`), opened by "Edit quiet times…" (milestone 6).
 
 Verified here on Windows, in the dev build, with generated speech clips and the speaker level measured: greeting at startup with no click; click, pet, pickup, drop and idle each play their line, covering Ogg, MP3, FLAC and WAV; her mouth moves while she smiles; volume 100 / 75 / 25 peak at 0.81 / 0.46 / 0.05, matching the curve; mute and quiet hours stay silent (set in `settings.toml`, which is what the tray writes); a full-screen window stops a playing line and she stays silent while hidden; repeated clicks and carries during lines kept working. 27 unit tests cover the manifest, unsafe names, choosing lines, quiet hours, loudness and decoding a WAV.
 
@@ -132,10 +132,19 @@ Not verified: the tray's Voice menu by hand, macOS, Linux audio (CI only compile
 
 ### 6. Settings and first run
 
-- Settings window (TypeScript): character, scale, behavior, voice volume, start at login, monitor.
+- **Decided: no settings window.** The tray is not as cluttered as expected, so every choice lives there.
+- **Tray → Size:** 25 / 50 / 75 / 100% of the screen's height, like the volume choices. The current size is ticked when it matches one (scrolling still gives any size). She settles afterwards: a smaller window can leave her feet below the screen, so she is lifted back; near the top of the screen she grows downward so the size is always reached.
+- **Tray → Performance:** Battery saver (30 fps, checks the window she sits on every 32 ms), Balanced (60 fps, 8 ms, 4 ms on macOS; the default and what she did before), Smoothest (no frame limit, 4 ms).
+- **Tray → Voice → Edit quiet times…** opens `settings.toml` in Notepad or TextEdit, or shows the file where those are missing. Saved times apply at once and the menu follows. A mistake in the file is explained in a dialog, once per mistake. A file that cannot be read gives default settings until fixed; if a tray choice then saves over it, the broken text is kept in `settings.damaged.toml`, and startup leaves such a file alone.
+- **Welcome window** (`help.html`): opens the first time she runs, then lives under **Tray → Help**. `welcomed` in `settings.toml` remembers it.
 - A **bundled default character** so the app works the moment it opens. Today that is pixiv's *VRM1_Constraint_Twist_Sample* (VRM Public License 1.0: redistribution and modification allowed, credit not required but given in the README).
-- **Performance** settings for low-end hardware: a frame-rate cap for her animation, and how often she checks the window she sits on (today 8 ms on Windows and Linux, 4 ms on macOS). Measured so far: the app's own process uses about 5.5 MB of RAM on Windows (plus the system webview's processes), and about 13% of one core on an M3 Air.
-- No telemetry. Update checks opt-in only.
+- No telemetry and, for now, no update checks.
+
+*Status:* built. Verified here on Windows, on the dev build, by calling the tray's own handler for each item (a test hook, since removed): frames per second 30 / 60 / 60 on a 60 Hz screen at Battery saver / Balanced / Smoothest; the whole process tree used about 17 / 27 / 25% of one core, so Smoothest only differs on a faster screen; every size landed on the exact height with her feet on the floor, up and down; Edit quiet times opens the file in Notepad; a bad time and a broken file each show one dialog; the damaged copy is kept; a broken file survives a restart untouched with no welcome window; the welcome window opens once, reopens from Help, and closing it leaves her running.
+
+Not verified: clicking the items in the real tray menu, the ticks and the menu following hand edits, how Balanced and Battery saver feel when she follows a moving window, macOS (the Help window taking focus while she has no Dock icon, TextEdit opening the file), Linux (CI only compiles it), and screens above 60 Hz.
+
+VRM 0.x: you confirmed a VRM 0.x model works on your machine. Which of the behaviors listed as unverified for VRM 0.x above you looked at was not recorded.
 
 ### 7. Community
 
@@ -150,7 +159,7 @@ Not verified: the tray's Voice menu by hand, macOS, Linux audio (CI only compile
                     │
                     └──► 3 character import ┐
                          4 behavior         ├─ in parallel once the overlay exists
-                         6 settings         ┘
+                         6 tray settings    ┘
                                 5 voicelines (needs 3's pack format)
                                 7 community
 ```

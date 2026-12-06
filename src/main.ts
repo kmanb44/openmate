@@ -101,14 +101,20 @@ listen<{ envelope: number[]; hop: number; expression: string | null }>("speaking
 const perch = createPerch(life);
 setTimeout(() => perch.landed(), 1000); // sit back down (or fall) where she was left last time
 // Tray → Behavior.
+const FRAMES_PER_SECOND = { saver: 30, balanced: 60, smoothest: Infinity };
+let frameEvery = 1000 / FRAMES_PER_SECOND.balanced; // milliseconds
 const applyBehavior = (b: Behavior) => {
   life.setBehavior(b.walk, b.activity);
   perch.setBehavior(b);
+  frameEvery = 1000 / FRAMES_PER_SECOND[b.performance];
 };
 invoke<Behavior>("behavior").then(applyBehavior);
 listen<Behavior>("behavior", ({ payload }) => applyBehavior(payload));
 // Tray → Move to: she was put on another screen.
-listen("placed", () => perch.placed());
+listen("placed", () => {
+  life.movingWindow();
+  perch.placed();
+});
 
 // Animation clips from her character pack (`animations/*.vrma`), played now and then.
 async function loadClips(): Promise<THREE.AnimationClip[]> {
@@ -205,7 +211,12 @@ function updateClickThrough() {
 
 // ── Every frame ──
 const clock = new THREE.Clock();
-renderer.setAnimationLoop(() => {
+let nextFrame = 0;
+renderer.setAnimationLoop((now) => {
+  // Tray → Performance: skip screen refreshes to stay under the limit. The small margin keeps a
+  // 60 Hz screen at 60 fps, and stepping from the last target keeps the average right on others.
+  if (now < nextFrame - 2) return;
+  nextFrame = Math.max(nextFrame + frameEvery, now);
   const dt = Math.min(clock.getDelta(), 0.1); // no jump after the window was hidden
   life.update(dt, cursor);
   vrm.update(dt);

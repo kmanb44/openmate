@@ -12,7 +12,8 @@ use tauri::ipc::Response;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::TrayIconBuilder;
 use tauri::{
-    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent,
+    AppHandle, DragDropEvent, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -82,10 +83,8 @@ fn surroundings(window: WebviewWindow) -> tauri::Result<ledges::Surroundings> {
 /// Which follower may run: starting a new one or calling `unfollow` stops the old one.
 static FOLLOWER: AtomicU64 = AtomicU64::new(0);
 
-/// How often she checks the window she sits on. macOS reports window moves less evenly,
-/// so it is checked twice as often there (still under 2% of one core on an M3 Air).
-const FOLLOW_EVERY: std::time::Duration =
-    std::time::Duration::from_millis(if cfg!(target_os = "macos") { 4 } else { 8 });
+/// How often she checks the window she sits on, in milliseconds (tray → Performance).
+static FOLLOW_MS: AtomicU64 = AtomicU64::new(8);
 
 /// How often she checks that no other window has come in front of the edge under her
 /// (this lists every window, so it runs far less often than following).
@@ -132,7 +131,7 @@ fn follow(window: WebviewWindow, id: u64, dx: i32, dy: i32, ceiling: i32) -> tau
                 }
                 break;
             }
-            std::thread::sleep(FOLLOW_EVERY);
+            std::thread::sleep(std::time::Duration::from_millis(FOLLOW_MS.load(Ordering::SeqCst)));
         }
     });
     Ok(())
@@ -167,6 +166,7 @@ fn behavior(app: AppHandle) -> settings::Behavior {
 fn change_behavior(app: &AppHandle, change: impl FnOnce(&mut settings::Settings)) {
     match settings::update(app, change) {
         Ok(saved) => {
+            FOLLOW_MS.store(saved.behavior.performance.follow_ms(), Ordering::SeqCst);
             let _ = app.emit("behavior", saved.behavior);
         }
         Err(e) => show_error(app, "Could not save this setting", &e),
@@ -203,6 +203,108 @@ fn move_to_monitor(app: &AppHandle, index: usize) {
     let _ = window.set_position(PhysicalPosition::new(x, y));
     let _ = window.show();
     let _ = app.emit("placed", ());
+}
+
+/// The tray's size presets, as a share of the screen's height.
+const SIZES: [u32; 4] = [25, 50, 75, 100];
+
+/// Which size preset she is at now, if any: scrolling can leave her anywhere in between.
+fn size_preset(window: &WebviewWindow) -> Option<u32> {
+    let height = window.inner_size().ok()?.height as f64;
+    let screen = window.current_monitor().ok()??.work_area().size.height as f64;
+    SIZES.into_iter().find(|&percent| (height / screen * 100.0 - percent as f64).abs() < 1.0)
+}
+
+/// Tray → Size: make her this share of the screen's height, growing up and out from the window's
+/// bottom centre like scrolling does, but always reaching the size: near the top of the screen she
+/// grows downward instead. The page then settles her on whatever is under her.
+fn set_size(app: &AppHandle, percent: u32) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let (Ok(size), Ok(pos), Ok(Some(monitor))) = (window.inner_size(), window.outer_position(), window.current_monitor()) else { return };
+    let area = monitor.work_area();
+    let height = area.size.height as f64 * percent as f64 / 100.0;
+    let width = height * ASPECT;
+    let x = pos.x as f64 + (size.width as f64 - width) / 2.0;
+    let y = (pos.y as f64 + size.height as f64 - height).max(area.position.y as f64);
+    let _ = app.emit("placed", ());
+    let _ = window.set_size(PhysicalSize::new(width.round() as u32, height.round() as u32));
+    let _ = window.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
+    refresh_menu(app);
+}
+
+/// Open the settings file in a text editor, creating it first if nothing has been saved yet.
+/// `.toml` often has no app assigned to it, so ask for the system's plain text editor.
+fn edit_settings(app: &AppHandle) {
+    let failed = "Could not open the settings file";
+    let path = match settings::file(app) {
+        Ok(path) => path,
+        Err(e) => return show_error(app, failed, &e),
+    };
+    if !path.exists() {
+        if let Err(e) = settings::save(app, &settings::load(app)) {
+            return show_error(app, failed, &e);
+        }
+    }
+    let editor = if cfg!(windows) {
+        Some("notepad")
+    } else if cfg!(target_os = "macos") {
+        Some("TextEdit")
+    } else {
+        None
+    };
+    if app.opener().open_path(path.to_string_lossy(), editor).is_err() {
+        // No such editor: at least show the file, so it can be opened by hand.
+        if let Err(e) = app.opener().reveal_item_in_dir(&path) {
+            show_error(app, failed, &e.to_string());
+        }
+    }
+}
+
+/// Once a second: keep the tray true to what changed outside it, and speak up if the settings
+/// file was edited into something unusable.
+fn watch_outside_changes(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut menu_shows = None;
+        let mut reported = None;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let saved = settings::load(&app);
+            let size = app.get_webview_window("main").and_then(|w| size_preset(&w));
+            let now = (saved.voice.quiet_from, saved.voice.quiet_to, size);
+            if menu_shows.is_some() && menu_shows.as_ref() != Some(&now) {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || refresh_menu(&handle));
+            }
+            menu_shows = Some(now);
+
+            let text = settings::file(&app).ok().and_then(|path| std::fs::read_to_string(path).ok());
+            let problem = text.and_then(|text| settings::problem(&text));
+            if let Some(problem) = problem.as_ref().filter(|p| reported.as_ref() != Some(*p)) {
+                show_error(&app, "There is a mistake in settings.toml", problem);
+            }
+            reported = problem;
+        }
+    });
+}
+
+/// Open the welcome / help window, or bring it forward if it is already open.
+fn show_help(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("help") {
+        let _ = window.set_focus();
+        return;
+    }
+    let opened = WebviewWindowBuilder::new(app, "help", WebviewUrl::App("help.html".into()))
+        .title("Welcome to OpenMate")
+        .inner_size(460.0, 640.0)
+        .resizable(false)
+        .maximizable(false)
+        .build();
+    match opened {
+        Ok(window) => {
+            let _ = window.set_focus();
+        }
+        Err(e) => show_error(app, "Could not open help", &e.to_string()),
+    }
 }
 
 /// Whether she is hidden because a full-screen app is in front (not because you hid her).
@@ -320,6 +422,26 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     voice_menu.append(&PredefinedMenuItem::separator(app)?)?;
     let quiet = format!("Quiet hours ({}–{})", v.quiet_from, v.quiet_to);
     voice_menu.append(&CheckMenuItem::with_id(app, "quiet_hours", quiet, true, v.quiet_hours, None::<&str>)?)?;
+    voice_menu.append(&MenuItem::with_id(app, "edit_quiet_times", "Edit quiet times…", true, None::<&str>)?)?;
+
+    let window = app.get_webview_window("main");
+    let current_size = window.as_ref().and_then(size_preset);
+    let size_menu = Submenu::with_id(app, "size", "Size", true)?;
+    for percent in SIZES {
+        let id = format!("size:{percent}");
+        size_menu.append(&CheckMenuItem::with_id(app, id, format!("{percent}%"), true, current_size == Some(percent), None::<&str>)?)?;
+    }
+
+    use settings::Performance;
+    let performance_menu = Submenu::with_id(app, "performance", "Performance", true)?;
+    for (id, label, level) in [
+        ("performance:saver", "Battery saver (30 fps)", Performance::Saver),
+        ("performance:balanced", "Balanced (60 fps)", Performance::Balanced),
+        ("performance:smoothest", "Smoothest (no limit)", Performance::Smoothest),
+    ] {
+        performance_menu.append(&CheckMenuItem::with_id(app, id, label, true, b.performance == level, None::<&str>)?)?;
+    }
+
     let monitor_menu = Submenu::with_id(app, "monitors", "Move to", true)?;
     let monitors = app.get_webview_window("main").and_then(|w| w.available_monitors().ok()).unwrap_or_default();
     for (i, m) in monitors.iter().enumerate() {
@@ -333,11 +455,14 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &MenuItem::with_id(app, "toggle", "Show / hide", true, None::<&str>)?,
             &character_menu,
+            &size_menu,
             &behavior_menu,
             &voice_menu,
+            &performance_menu,
             &monitor_menu,
             &CheckMenuItem::with_id(app, "at_login", "Start at login", true, at_login, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
+            &MenuItem::with_id(app, "help", "Help", true, None::<&str>)?,
             &MenuItem::with_id(app, "quit", "Quit OpenMate", true, None::<&str>)?,
         ],
     )
@@ -379,6 +504,11 @@ fn on_menu(app: &AppHandle, id: &str) {
         "hide_for_fullscreen" => change_behavior(app, |s| s.hide_for_fullscreen = !s.hide_for_fullscreen),
         "mute" => change_voice(app, |v| v.mute = !v.mute),
         "quiet_hours" => change_voice(app, |v| v.quiet_hours = !v.quiet_hours),
+        "edit_quiet_times" => edit_settings(app),
+        "performance:saver" => change_behavior(app, |s| s.behavior.performance = settings::Performance::Saver),
+        "performance:balanced" => change_behavior(app, |s| s.behavior.performance = settings::Performance::Balanced),
+        "performance:smoothest" => change_behavior(app, |s| s.behavior.performance = settings::Performance::Smoothest),
+        "help" => show_help(app),
         "import" => pick_and_import(app),
         "remove" => confirm_remove(app),
         "open_folder" => {
@@ -395,6 +525,8 @@ fn on_menu(app: &AppHandle, id: &str) {
                 move_to_monitor(app, index);
             } else if let Some(percent) = other.strip_prefix("volume:").and_then(|p| p.parse().ok()) {
                 change_voice(app, |v| v.volume = percent);
+            } else if let Some(percent) = other.strip_prefix("size:").and_then(|p| p.parse().ok()) {
+                set_size(app, percent);
             }
         }
     }
@@ -548,6 +680,7 @@ pub fn run() {
             tauri_plugin_window_state::Builder::new()
                 .with_filename("window-state.json")
                 .with_state_flags(StateFlags::POSITION | StateFlags::SIZE)
+                .with_denylist(&["help"])
                 .build(),
         )
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
@@ -578,6 +711,15 @@ pub fn run() {
                 .on_menu_event(|app, event| on_menu(app, event.id.as_ref()))
                 .build(app)?;
             watch_fullscreen(app.handle().clone());
+            watch_outside_changes(app.handle().clone());
+            let saved = settings::load(app.handle());
+            FOLLOW_MS.store(saved.behavior.performance.follow_ms(), Ordering::SeqCst);
+            // The first time she appears, say how things work (once; then it is under tray → Help).
+            // A typo in the file makes it read as "never welcomed": leave that file alone to be fixed.
+            if !saved.welcomed && !settings::damaged(app.handle()) {
+                show_help(app.handle());
+                let _ = settings::update(app.handle(), |s| s.welcomed = true);
+            }
 
             #[cfg(target_os = "macos")]
             {

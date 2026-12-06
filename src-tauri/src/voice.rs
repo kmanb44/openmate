@@ -148,6 +148,11 @@ fn minutes(time: &str) -> Option<u32> {
     (hours < 24 && mins < 60).then_some(hours * 60 + mins)
 }
 
+/// Whether this reads as a time, "HH:MM".
+pub fn is_time(time: &str) -> bool {
+    minutes(time).is_some()
+}
+
 /// Whether `now` (minutes since midnight) is inside the quiet hours, which may span midnight.
 /// Times that cannot be read count as no quiet hours.
 fn is_quiet(now: u32, from: &str, to: &str) -> bool {

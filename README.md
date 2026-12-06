@@ -2,7 +2,7 @@
 
 An open-source desktop companion: a 3D character that lives on your desktop, on macOS, Windows and Linux, and loads your own VRM models.
 
-**Status:** early (milestone 4). She floats over your desktop in a transparent, always-on-top window; clicks on empty space go to the apps underneath. See [ROADMAP.md](ROADMAP.md).
+**Status:** early (milestone 6). She floats over your desktop in a transparent, always-on-top window; clicks on empty space go to the apps underneath. See [ROADMAP.md](ROADMAP.md).
 
 ## Using her
 
@@ -11,7 +11,7 @@ An open-source desktop companion: a 3D character that lives on your desktop, on 
 - **Scroll** over her to make her bigger or smaller. Her feet stay where they are.
 - **Click** her and she smiles; carry her and she swings; stroke the cursor back and forth over her head to pet her. She watches your cursor, breathes, blinks, and now and then stretches, walks, or plays one of her character's animation clips.
 - **Drop her on top of another window** (her seat or feet near its top edge) and she sits on it, moving with it, until you pick her up or the window closes (then she falls). Let go of her in mid-air and she falls to the window edge below or the bottom of the screen. Now and then she climbs onto a nearby window by herself, and hops down again. (Windows, macOS, and Linux on X11.)
-- The **tray icon** (menu bar on macOS) has Show / hide, Character, **Behavior** (walk and climb, fall when dropped, Calm / Normal / Lively, hide during full-screen apps), **Move to** (another screen), Start at login, and Quit.
+- The **tray icon** (menu bar on macOS) has Show / hide, Character, **Size** (25 / 50 / 75 / 100% of the screen's height), **Behavior** (walk and climb, fall when dropped, Calm / Normal / Lively, hide during full-screen apps), **Voice** (mute, volume, quiet hours), **Performance** (Battery saver, Balanced, Smoothest), **Move to** (another screen), Start at login, **Help** (the welcome window from the first run), and Quit.
 
 She remembers where you left her and how big she was.
 
