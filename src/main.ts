@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { bringToLife } from "./life";
-import { createPerch } from "./perch";
+import { createPerch, type Behavior } from "./perch";
 
 const appWindow = getCurrentWindow();
 
@@ -74,11 +74,18 @@ const life = bringToLife(vrm, camera, headY, {
   walkBy: (dx) => invoke<boolean>("walk_by", { dx }),
   onLanded: () => perch.landed(),
 });
-// Sitting on other windows' top edges.
+// Sitting on, falling onto and climbing other windows.
 const perch = createPerch(life);
-setTimeout(() => perch.landed(), 1000); // she was left on a window edge last time
-invoke<boolean>("walk_enabled").then(life.setWalkAllowed);
-listen<boolean>("walk", ({ payload }) => life.setWalkAllowed(payload));
+setTimeout(() => perch.landed(), 1000); // sit back down (or fall) where she was left last time
+// Tray → Behavior.
+const applyBehavior = (b: Behavior) => {
+  life.setBehavior(b.walk, b.activity);
+  perch.setBehavior(b);
+};
+invoke<Behavior>("behavior").then(applyBehavior);
+listen<Behavior>("behavior", ({ payload }) => applyBehavior(payload));
+// Tray → Move to: she was put on another screen.
+listen("placed", () => perch.placed());
 appWindow.onMoved(({ payload }) => life.windowMoved(payload.x / devicePixelRatio, payload.y / devicePixelRatio));
 
 // Left-drag picks up the whole window, so she moves across the desktop.

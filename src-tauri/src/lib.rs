@@ -3,7 +3,7 @@ mod ledges;
 mod settings;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use tauri::ipc::Response;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -127,10 +127,68 @@ fn move_to(window: WebviewWindow, x: i32, y: i32) -> tauri::Result<()> {
     window.set_position(PhysicalPosition::new(x, y))
 }
 
-/// Whether she may walk around on her own (tray → Walk around).
+/// How she behaves (tray → Behavior). Sent again as a "behavior" event when it changes.
 #[tauri::command]
-fn walk_enabled(app: AppHandle) -> bool {
-    settings::load(&app).walk
+fn behavior(app: AppHandle) -> settings::Behavior {
+    settings::load(&app).behavior
+}
+
+/// Save a change to the tray's Behavior choices and tell the page.
+fn change_behavior(app: &AppHandle, change: impl FnOnce(&mut settings::Settings)) {
+    match settings::update(app, change) {
+        Ok(saved) => {
+            let _ = app.emit("behavior", saved.behavior);
+        }
+        Err(e) => show_error(app, "Could not save this setting", &e),
+    }
+    refresh_menu(app);
+}
+
+/// Put her at the bottom centre of monitor `index` (tray → Move to).
+fn move_to_monitor(app: &AppHandle, index: usize) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    let (Ok(monitors), Ok(size)) = (window.available_monitors(), window.outer_size()) else { return };
+    let Some(monitor) = monitors.get(index) else { return };
+    let area = monitor.work_area();
+    unfollow(); // she stops sitting on whatever window she was on
+    let x = area.position.x + (area.size.width as i32 - size.width as i32) / 2;
+    let y = area.position.y + area.size.height as i32 - size.height as i32;
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+    let _ = window.show();
+    let _ = app.emit("placed", ());
+}
+
+/// Whether she is hidden because a full-screen app is in front (not because you hid her).
+static HIDDEN_FOR_FULLSCREEN: AtomicBool = AtomicBool::new(false);
+
+/// Once a second: hide her while a full-screen app is in front, if that is switched on,
+/// and show her again when it is gone. Windows and macOS; elsewhere nothing is detected.
+fn watch_fullscreen(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let Some(window) = app.get_webview_window("main") else { continue };
+        let wanted = settings::load(&app).hide_for_fullscreen;
+        let monitors: Vec<ledges::Rect> = window
+            .available_monitors()
+            .unwrap_or_default()
+            .iter()
+            .map(|m| ledges::Rect {
+                left: m.position().x,
+                top: m.position().y,
+                right: m.position().x + m.size().width as i32,
+                bottom: m.position().y + m.size().height as i32,
+            })
+            .collect();
+        let full = wanted && ledges::front_window(&window).is_some_and(|w| ledges::covers_a_monitor(w, &monitors));
+        if full && !HIDDEN_FOR_FULLSCREEN.load(Ordering::SeqCst) {
+            if window.is_visible().unwrap_or(false) {
+                HIDDEN_FOR_FULLSCREEN.store(true, Ordering::SeqCst);
+                let _ = window.hide();
+            }
+        } else if !full && HIDDEN_FOR_FULLSCREEN.swap(false, Ordering::SeqCst) {
+            let _ = window.show();
+        }
+    });
 }
 
 /// The chosen character's model file. Empty for the built-in character:
@@ -162,13 +220,44 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     character_menu.append(&MenuItem::with_id(app, "remove", remove_label, removable, None::<&str>)?)?;
     character_menu.append(&MenuItem::with_id(app, "open_folder", "Open characters folder", true, None::<&str>)?)?;
 
+    let saved = settings::load(app);
+    let b = &saved.behavior;
+    let behavior_menu = Submenu::with_id(app, "behavior", "Behavior", true)?;
+    behavior_menu.append(&CheckMenuItem::with_id(app, "walk", "Walk and climb around", true, b.walk, None::<&str>)?)?;
+    behavior_menu.append(&CheckMenuItem::with_id(app, "gravity", "Fall when dropped", true, b.gravity, None::<&str>)?)?;
+    behavior_menu.append(&PredefinedMenuItem::separator(app)?)?;
+    use settings::Activity;
+    for (id, label, level) in [
+        ("activity:calm", "Calm", Activity::Calm),
+        ("activity:normal", "Normal", Activity::Normal),
+        ("activity:lively", "Lively", Activity::Lively),
+    ] {
+        behavior_menu.append(&CheckMenuItem::with_id(app, id, label, true, b.activity == level, None::<&str>)?)?;
+    }
+    behavior_menu.append(&PredefinedMenuItem::separator(app)?)?;
+    behavior_menu.append(&CheckMenuItem::with_id(
+        app,
+        "hide_for_fullscreen",
+        "Hide during full-screen apps",
+        cfg!(any(windows, target_os = "macos")),
+        saved.hide_for_fullscreen,
+        None::<&str>,
+    )?)?;
+    let monitor_menu = Submenu::with_id(app, "monitors", "Move to", true)?;
+    let monitors = app.get_webview_window("main").and_then(|w| w.available_monitors().ok()).unwrap_or_default();
+    for (i, m) in monitors.iter().enumerate() {
+        let label = format!("Screen {} ({} × {})", i + 1, m.size().width, m.size().height);
+        monitor_menu.append(&MenuItem::with_id(app, format!("monitor:{i}"), label, true, None::<&str>)?)?;
+    }
+
     let at_login = app.autolaunch().is_enabled().unwrap_or(false);
     Menu::with_items(
         app,
         &[
             &MenuItem::with_id(app, "toggle", "Show / hide", true, None::<&str>)?,
             &character_menu,
-            &CheckMenuItem::with_id(app, "walk", "Walk around", true, settings::load(app).walk, None::<&str>)?,
+            &behavior_menu,
+            &monitor_menu,
             &CheckMenuItem::with_id(app, "at_login", "Start at login", true, at_login, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
             &MenuItem::with_id(app, "quit", "Quit OpenMate", true, None::<&str>)?,
@@ -186,6 +275,7 @@ fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "toggle" => {
             if let Some(window) = app.get_webview_window("main") {
+                HIDDEN_FOR_FULLSCREEN.store(false, Ordering::SeqCst); // your choice wins
                 if window.is_visible().unwrap_or(false) {
                     let _ = window.hide();
                 } else {
@@ -202,14 +292,12 @@ fn on_menu(app: &AppHandle, id: &str) {
             };
             refresh_menu(app); // shows the real state, even if the change failed
         }
-        "walk" => {
-            let mut saved = settings::load(app);
-            saved.walk = !saved.walk;
-            if settings::save(app, &saved).is_ok() {
-                let _ = app.emit("walk", saved.walk);
-            }
-            refresh_menu(app);
-        }
+        "walk" => change_behavior(app, |s| s.behavior.walk = !s.behavior.walk),
+        "gravity" => change_behavior(app, |s| s.behavior.gravity = !s.behavior.gravity),
+        "activity:calm" => change_behavior(app, |s| s.behavior.activity = settings::Activity::Calm),
+        "activity:normal" => change_behavior(app, |s| s.behavior.activity = settings::Activity::Normal),
+        "activity:lively" => change_behavior(app, |s| s.behavior.activity = settings::Activity::Lively),
+        "hide_for_fullscreen" => change_behavior(app, |s| s.hide_for_fullscreen = !s.hide_for_fullscreen),
         "import" => pick_and_import(app),
         "remove" => confirm_remove(app),
         "open_folder" => {
@@ -222,6 +310,8 @@ fn on_menu(app: &AppHandle, id: &str) {
         other => {
             if let Some(character) = other.strip_prefix("character:") {
                 switch_to(app, character);
+            } else if let Some(index) = other.strip_prefix("monitor:").and_then(|i| i.parse().ok()) {
+                move_to_monitor(app, index);
             }
         }
     }
@@ -376,7 +466,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, walk_enabled, walk_by, surroundings, move_to, follow, unfollow])
+        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, behavior, walk_by, surroundings, move_to, follow, unfollow])
         // Drop a .vrm file or a .zip character pack onto her to import it.
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
@@ -400,6 +490,7 @@ pub fn run() {
                 .menu(&build_menu(app.handle())?)
                 .on_menu_event(|app, event| on_menu(app, event.id.as_ref()))
                 .build(app)?;
+            watch_fullscreen(app.handle().clone());
 
             #[cfg(target_os = "macos")]
             {

@@ -11,8 +11,9 @@ const LAND_AFTER = 0.3;
 const CLICK_AFTER = 0.35;
 /** With no cursor movement for this long, she starts glancing around, in seconds. */
 const IDLE_AFTER = 6;
-/** Time between things she does on her own (a stretch, a walk), in seconds. */
-const ACT_EVERY = [15, 40];
+/** Time between things she does on her own (a stretch, a walk), in seconds, by activity level. */
+export type Activity = "calm" | "normal" | "lively";
+const ACT_EVERY: Record<Activity, [number, number]> = { calm: [30, 80], normal: [15, 40], lively: [6, 18] };
 /** Walking speed, in head heights per second, and steps per second. */
 const WALK_SPEED = 0.3;
 const STEPS_PER_SECOND = 1.6;
@@ -120,9 +121,19 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
 
   // Things she does on her own.
   let walkAllowed = true;
-  let nextAct = ACT_EVERY[0];
+  let activity: Activity = "normal";
+  let nextAct = ACT_EVERY.normal[0];
   let motion: { kind: Motion; start: number } | null = null;
-  let walk: { dir: 1 | -1; left: number } | null = null; // left: pixels still to go
+  // left: CSS pixels still to go; done: told whether she got there (false: an edge, or interrupted).
+  let walk: { dir: 1 | -1; left: number; done?: (arrived: boolean) => void } | null = null;
+  const endWalk = (arrived: boolean) => {
+    const ended = walk;
+    walk = null;
+    ended?.done?.(arrived);
+  };
+  // Jumping onto or off a window: a crouch, then tucked legs in the air (the window moves).
+  let jumping = false;
+  let jumpWeight = 0;
   let walkWeight = 0;
   let walkPhase = 0;
   let stepRemainder = 0;
@@ -151,8 +162,9 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
     pressed() {
       pressedAt = t;
       pressMoved = false;
-      walk = null;
+      endWalk(false);
       motion = null;
+      jumping = false;
     },
 
     /** The app is about to move or resize her window: she is not being carried. */
@@ -163,7 +175,32 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
     /** Sit down (legs over a window edge) or stand up. */
     setSitting(on: boolean) {
       sitting = on;
-      if (on) walk = null;
+      if (on) endWalk(false);
+    },
+
+    /** Crouch and jump (the app moves the window), or come down: a bob on landing. */
+    setJumping(on: boolean) {
+      if (jumping && !on) bobSpeed -= headY * 0.3;
+      jumping = on;
+      if (on) {
+        endWalk(false);
+        motion = null;
+      }
+    },
+
+    /** Walk sideways by this many CSS pixels; resolves whether she got there. */
+    walkTo(pixels: number): Promise<boolean> {
+      endWalk(false);
+      if (Math.abs(pixels) < 2) return Promise.resolve(true);
+      motion = null;
+      return new Promise((done) => {
+        walk = { dir: pixels < 0 ? -1 : 1, left: Math.abs(pixels), done };
+      });
+    },
+
+    /** Not busy with anything: no walk, motion, jump, carrying, petting or click reaction. */
+    isIdle() {
+      return !held && !walk && !motion && !jumping && pressedAt === null && petWeight < 0.1 && t - happyAt > 2;
     },
 
     /** Where her seat, her feet and her middle are in the window, in CSS pixels. */
@@ -173,10 +210,14 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       return { centerX: seat[0], seatY: seat[1], feetY: feet[1] };
     },
 
-    /** Whether she may walk around on her own (tray → Walk around). */
-    setWalkAllowed(allowed: boolean) {
+    /** Tray → Behavior: whether she walks on her own, and how often she does things. */
+    setBehavior(allowed: boolean, level: Activity) {
       walkAllowed = allowed;
-      if (!allowed) walk = null;
+      if (!allowed) endWalk(false);
+      if (level !== activity) {
+        activity = level;
+        nextAct = Math.min(nextAct, t + ACT_EVERY[level][1]);
+      }
     },
 
     /** The window moved to this position, in logical pixels. */
@@ -188,7 +229,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       lastPos = [x, y];
       lastPosAt = t;
       // Moves while walking or sitting come from the app (or the window she sits on), not from you.
-      if (t < ignoreMovesUntil || walk || sitting) return;
+      if (t < ignoreMovesUntil || walk || sitting || jumping) return;
       held = true;
       lastMove = t;
       if (pressedAt !== null) pressMoved = true;
@@ -211,6 +252,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
         options.onLanded();
       }
       sitWeight += ((sitting && !held ? 1 : 0) - sitWeight) * ease(dt, 6);
+      jumpWeight += ((jumping ? 1 : 0) - jumpWeight) * ease(dt, 12);
       if (t - lastPosAt > 0.08) velocityX *= Math.exp(-dt * 20);
       heldWeight += ((held ? 1 : 0) - heldWeight) * ease(dt, 10);
 
@@ -254,10 +296,11 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       petWeight += ((petting ? 1 : 0) - petWeight) * ease(dt, petting ? 4 : 1.5);
 
       // ── Things she does on her own ──
-      const busy = held || happy > 0 || petWeight > 0.1 || pressedAt !== null;
+      const busy = held || happy > 0 || petWeight > 0.1 || pressedAt !== null || jumping;
       if (busy) nextAct = Math.max(nextAct, t + 5);
       if (!busy && !walk && !motion && t > nextAct) {
-        nextAct = t + ACT_EVERY[0] + Math.random() * (ACT_EVERY[1] - ACT_EVERY[0]);
+        const [least, most] = ACT_EVERY[activity];
+        nextAct = t + least + Math.random() * (most - least);
         // Walking needs the cursor too: without it (Wayland) the window cannot be moved either.
         if (walkAllowed && !sitting && lastCursor && Math.random() < 0.5) {
           walk = { dir: Math.random() < 0.5 ? -1 : 1, left: 150 + Math.random() * 350 };
@@ -285,7 +328,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
         walk.left -= pixels;
         stepRemainder += walk.dir * pixels * devicePixelRatio;
         const step = Math.trunc(stepRemainder);
-        if (walk.left <= 0) walk = null;
+        if (walk.left <= 0) endWalk(true);
         else if (step !== 0 && !stepInFlight) {
           stepRemainder -= step;
           stepInFlight = true;
@@ -294,11 +337,11 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
           options.walkBy(step).then(
             (free) => {
               stepInFlight = false;
-              if (!free && walk === going) walk = null; // reached the edge of the screen
+              if (!free && walk === going) endWalk(false); // reached the edge of the screen
             },
             () => {
               stepInFlight = false;
-              walk = null;
+              endWalk(false);
             },
           );
         }
@@ -322,7 +365,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       armLagSpeed += (60 * (swing - armLag) - 6 * armLagSpeed) * dt;
       armLag += armLagSpeed * dt;
       const trail = THREE.MathUtils.clamp((armLag - swing) * 2.5, -0.35, 0.35);
-      const arm = 1.3 - 0.35 * heldWeight - 1.9 * stretch - 0.02 * breath;
+      const arm = 1.3 - 0.35 * heldWeight - 1.9 * stretch - 0.6 * jumpWeight - 0.02 * breath;
       for (const side of [0, 1]) {
         const mirror = side === 0 ? 1 : -1; // left and right turn opposite ways
         const drift = 0.04 * Math.sin((t * Math.PI * 2) / 5 + side * 2); // forward and back
@@ -345,10 +388,12 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       // Legs dangle forward with bent knees while carried, step while walking, and hang
       // over the edge, kicking gently, while she sits.
       const kick = (side: number) => sitWeight * 0.15 * Math.sin(t * 2.2 + side * 1.6);
-      upperLegs[0]?.rotation.set(s * (-0.15 * heldWeight - 0.35 * stride - 1.45 * sitWeight), 0, 0);
-      upperLegs[1]?.rotation.set(s * (-0.15 * heldWeight + 0.35 * stride - 1.45 * sitWeight), 0, 0);
-      lowerLegs[0]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(1) + 1.45 * sitWeight + kick(1)), 0, 0);
-      lowerLegs[1]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(-1) + 1.45 * sitWeight + kick(-1)), 0, 0);
+      // Jumping tucks the knees up.
+      const tuck = jumpWeight * (1 - sitWeight);
+      upperLegs[0]?.rotation.set(s * (-0.15 * heldWeight - 0.35 * stride - 1.45 * sitWeight - 0.6 * tuck), 0, 0);
+      upperLegs[1]?.rotation.set(s * (-0.15 * heldWeight + 0.35 * stride - 1.45 * sitWeight - 0.6 * tuck), 0, 0);
+      lowerLegs[0]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(1) + 1.45 * sitWeight + kick(1) + 1.1 * tuck), 0, 0);
+      lowerLegs[1]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(-1) + 1.45 * sitWeight + kick(-1) + 1.1 * tuck), 0, 0);
 
       // ── Where she looks ──
       if (cursor && (!lastCursor || Math.hypot(cursor[0] - lastCursor[0], cursor[1] - lastCursor[1]) > 2)) {

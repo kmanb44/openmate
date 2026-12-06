@@ -11,13 +11,41 @@ use tauri::{AppHandle, Manager};
 pub struct Settings {
     /// The chosen character's id; `None` means the built-in one.
     pub character: Option<String>,
-    /// Whether she walks around on her own.
+    #[serde(flatten)]
+    pub behavior: Behavior,
+    /// Hide her while a full-screen app is in front (off: she stays over it).
+    pub hide_for_fullscreen: bool,
+}
+
+/// What the page needs to know about how she behaves; sent to it whenever it changes.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Behavior {
+    /// Whether she walks around (and climbs) on her own.
     pub walk: bool,
+    /// Whether she falls when dropped in mid-air, onto a window edge or the bottom of the screen.
+    pub gravity: bool,
+    /// How often she does things on her own.
+    pub activity: Activity,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Activity {
+    Calm,
+    Normal,
+    Lively,
+}
+
+impl Default for Behavior {
+    fn default() -> Self {
+        Behavior { walk: true, gravity: true, activity: Activity::Normal }
+    }
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { character: None, walk: true }
+        Settings { character: None, behavior: Behavior::default(), hide_for_fullscreen: false }
     }
 }
 
@@ -34,9 +62,41 @@ pub fn load(app: &AppHandle) -> Settings {
         .unwrap_or_default()
 }
 
+/// Change the saved settings: load, apply `change`, save.
+pub fn update(app: &AppHandle, change: impl FnOnce(&mut Settings)) -> Result<Settings, String> {
+    let mut settings = load(app);
+    change(&mut settings);
+    save(app, &settings)?;
+    Ok(settings)
+}
+
 pub fn save(app: &AppHandle, settings: &Settings) -> Result<(), String> {
     let path = file(app)?;
     fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
     let text = toml::to_string(settings).map_err(|e| e.to_string())?;
     fs::write(path, text).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_an_older_settings_file_and_fills_in_the_rest() {
+        let old: Settings = toml::from_str("character = \"luka\"\nwalk = false\n").unwrap();
+        assert_eq!(old.character.as_deref(), Some("luka"));
+        assert!(!old.behavior.walk);
+        assert!(old.behavior.gravity);
+        assert!(old.behavior.activity == Activity::Normal);
+        assert!(!old.hide_for_fullscreen);
+    }
+
+    #[test]
+    fn saves_and_reads_back_every_setting() {
+        let mut s = Settings::default();
+        s.behavior.activity = Activity::Lively;
+        s.hide_for_fullscreen = true;
+        let back: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
+        assert!(back.behavior.activity == Activity::Lively && back.hide_for_fullscreen && back.behavior.walk);
+    }
 }

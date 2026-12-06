@@ -123,6 +123,26 @@ fn others_front_to_back(own: &WebviewWindow) -> Vec<Window> {
         .collect()
 }
 
+/// The app window in front (the one you are using), if it is not hers or the desktop.
+#[cfg(windows)]
+pub fn front_window(own: &WebviewWindow) -> Option<Rect> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow};
+    let own = own.hwnd().map(|h| h.0 as usize).unwrap_or(0);
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() || hwnd as usize == own {
+            return None;
+        }
+        let mut class = [0u16; 16];
+        let len = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32) as usize;
+        let class = String::from_utf16_lossy(&class[..len]);
+        if class == "Progman" || class == "WorkerW" || class == "Shell_TrayWnd" {
+            return None;
+        }
+        rect(hwnd as usize as u64, 1.0)
+    }
+}
+
 /// Where a window is right now, or `None` once it is closed, hidden or minimized.
 /// Cheap enough to call many times a second. `id` comes from [`surroundings`];
 /// `scale` (her window's scale factor) is only needed on macOS.
@@ -183,6 +203,12 @@ pub fn rect(id: u64, scale: f64) -> Option<Rect> {
         .into_iter()
         .find(|w| w.id == id && w.on_screen)
         .map(|w| w.rect)
+}
+
+/// The app window in front (the one you are using), if it is not hers.
+#[cfg(target_os = "macos")]
+pub fn front_window(own: &WebviewWindow) -> Option<Rect> {
+    others_front_to_back(own).first().map(|w| w.rect)
 }
 
 #[cfg(target_os = "macos")]
@@ -268,12 +294,33 @@ pub fn rect(_id: u64, _scale: f64) -> Option<Rect> {
     None
 }
 
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn front_window(_own: &WebviewWindow) -> Option<Rect> {
+    None
+}
+
+/// Whether `window` covers one of the monitors completely (a full-screen app or video).
+pub fn covers_a_monitor(window: Rect, monitors: &[Rect]) -> bool {
+    monitors.iter().any(|m| {
+        window.left <= m.left && window.top <= m.top && window.right >= m.right && window.bottom >= m.bottom
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn win(id: u64, left: i32, top: i32, right: i32, bottom: i32) -> Window {
         Window { id, rect: Rect { left, top, right, bottom } }
+    }
+
+    #[test]
+    fn only_a_window_covering_a_whole_monitor_counts_as_full_screen() {
+        let monitors = [Rect { left: 0, top: 0, right: 1920, bottom: 1080 }, Rect { left: 1920, top: 0, right: 4480, bottom: 1440 }];
+        let maximized = Rect { left: 0, top: 0, right: 1920, bottom: 1040 }; // taskbar still shows
+        let full = Rect { left: 1920, top: 0, right: 4480, bottom: 1440 };
+        assert!(!covers_a_monitor(maximized, &monitors));
+        assert!(covers_a_monitor(full, &monitors));
     }
 
     #[test]
