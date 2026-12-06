@@ -39,6 +39,16 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   const head = bone("head")!;
   const shoulders = [bone("leftShoulder"), bone("rightShoulder")];
   const upperArms = [bone("leftUpperArm")!, bone("rightUpperArm")!];
+  const lowerArms = [bone("leftLowerArm"), bone("rightLowerArm")];
+  const hands = [bone("leftHand"), bone("rightHand")];
+  // Finger joints, [left, right], from the knuckle out; thumbs bend differently and are left alone.
+  const fingers = (["Index", "Middle", "Ring", "Little"] as const).flatMap((f) =>
+    (["Proximal", "Intermediate", "Distal"] as const).map((j, k) => ({
+      joint: k,
+      finger: f,
+      bones: [bone(`left${f}${j}` as VRMHumanBoneName), bone(`right${f}${j}` as VRMHumanBoneName)],
+    })),
+  );
   const upperLegs = [bone("leftUpperLeg"), bone("rightUpperLeg")];
   const lowerLegs = [bone("leftLowerLeg"), bone("rightLowerLeg")];
 
@@ -97,6 +107,8 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   let velocityX = 0; // window speed, logical pixels per second
   let swing = 0;
   let swingSpeed = 0;
+  let armLag = 0; // the arms follow the swing a little late
+  let armLagSpeed = 0;
   let pressedAt: number | null = null;
   let pressMoved = false;
   let ignoreMovesUntil = 0;
@@ -175,7 +187,8 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       }
       lastPos = [x, y];
       lastPosAt = t;
-      if (t < ignoreMovesUntil || walk) return;
+      // Moves while walking or sitting come from the app (or the window she sits on), not from you.
+      if (t < ignoreMovesUntil || walk || sitting) return;
       held = true;
       lastMove = t;
       if (pressedAt !== null) pressMoved = true;
@@ -305,9 +318,30 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       shoulders[1]?.rotation.set(0, 0, s * (-0.02 * breath - 0.1 * stretch));
 
       // Arms down; lifted a little while carried, overhead in a stretch, swinging while walking.
-      const arm = s * (1.3 - 0.35 * heldWeight - 1.9 * stretch);
-      upperArms[0].rotation.set(s * 0.25 * stride, 0, -arm);
-      upperArms[1].rotation.set(s * -0.25 * stride, 0, arm);
+      // They drift a little with her breathing, and lag behind when she swings.
+      armLagSpeed += (60 * (swing - armLag) - 6 * armLagSpeed) * dt;
+      armLag += armLagSpeed * dt;
+      const trail = THREE.MathUtils.clamp((armLag - swing) * 2.5, -0.35, 0.35);
+      const arm = 1.3 - 0.35 * heldWeight - 1.9 * stretch - 0.02 * breath;
+      for (const side of [0, 1]) {
+        const mirror = side === 0 ? 1 : -1; // left and right turn opposite ways
+        const drift = 0.04 * Math.sin((t * Math.PI * 2) / 5 + side * 2); // forward and back
+        const swingFwd = mirror * 0.25 * stride; // opposite to the leg on that side
+        // Sitting: hands forward onto her lap; walking: arms swing.
+        upperArms[side].rotation.set(s * (swingFwd + drift - 0.35 * sitWeight), 0, s * (-mirror * arm + trail));
+        // Elbows bend forward a little at rest, more while carried, walking or sitting.
+        const elbow = 0.3 + 0.25 * heldWeight + 0.25 * walkWeight + 0.5 * sitWeight - 0.25 * stretch + 0.03 * breath;
+        lowerArms[side]?.rotation.set(0, -mirror * elbow, 0);
+        // Wrists hang relaxed, palms toward her legs.
+        hands[side]?.rotation.set(0, 0, s * -mirror * (0.15 + 0.1 * heldWeight));
+      }
+      // Fingers curl loosely, more toward the little finger; they open up in a stretch.
+      for (const { joint, finger, bones } of fingers) {
+        const base = { Index: 0.2, Middle: 0.28, Ring: 0.36, Little: 0.42 }[finger];
+        const curl = (base + 0.1 * joint) * (1 - 0.7 * stretch) + 0.02 * breath;
+        bones[0]?.rotation.set(0, 0, s * -curl);
+        bones[1]?.rotation.set(0, 0, s * curl);
+      }
       // Legs dangle forward with bent knees while carried, step while walking, and hang
       // over the edge, kicking gently, while she sits.
       const kick = (side: number) => sitWeight * 0.15 * Math.sin(t * 2.2 + side * 1.6);

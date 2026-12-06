@@ -84,13 +84,10 @@ pub fn visible_edges(windows: &[Window]) -> Vec<Ledge> {
 #[cfg(windows)]
 fn others_front_to_back(own: &WebviewWindow) -> Vec<Window> {
     use windows_sys::core::BOOL;
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
-    use windows_sys::Win32::Graphics::Dwm::{
-        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
-    };
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClassNameW, GetWindowLongPtrW, GetWindowTextLengthW, IsIconic,
-        IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW,
+        EnumWindows, GetClassNameW, GetWindowLongPtrW, GetWindowTextLengthW, GWL_EXSTYLE,
+        WS_EX_TOOLWINDOW,
     };
 
     unsafe extern "system" fn collect(hwnd: HWND, found: LPARAM) -> BOOL {
@@ -106,16 +103,10 @@ fn others_front_to_back(own: &WebviewWindow) -> Vec<Window> {
     all.into_iter()
         .filter(|&hwnd| hwnd as usize != own)
         .filter_map(|hwnd| unsafe {
-            if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 || GetWindowTextLengthW(hwnd) == 0 {
+            if GetWindowTextLengthW(hwnd) == 0 {
                 return None;
             }
             if GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW != 0 {
-                return None;
-            }
-            // Hidden store apps and windows on other virtual desktops are "cloaked".
-            let mut cloaked = 0u32;
-            DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, &mut cloaked as *mut u32 as _, 4);
-            if cloaked != 0 {
                 return None;
             }
             // The desktop itself is a window too.
@@ -125,73 +116,156 @@ fn others_front_to_back(own: &WebviewWindow) -> Vec<Window> {
             if class == "Progman" || class == "WorkerW" {
                 return None;
             }
-            // The visible frame, without the invisible resize border.
-            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-            let size = std::mem::size_of::<RECT>() as u32;
-            if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS as u32, &mut r as *mut RECT as _, size) != 0 {
-                return None;
-            }
-            let rect = Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
-            (rect.right - rect.left >= 100 && rect.bottom - rect.top >= 50)
-                .then_some(Window { id: hwnd as usize as u64, rect })
+            let id = hwnd as usize as u64;
+            let rect = rect(id, 1.0)?;
+            (rect.right - rect.left >= 100 && rect.bottom - rect.top >= 50).then_some(Window { id, rect })
         })
         .collect()
+}
+
+/// Where a window is right now, or `None` once it is closed, hidden or minimized.
+/// Cheap enough to call many times a second. `id` comes from [`surroundings`];
+/// `scale` (her window's scale factor) is only needed on macOS.
+#[cfg(windows)]
+pub fn rect(id: u64, _scale: f64) -> Option<Rect> {
+    use windows_sys::Win32::Foundation::{HWND, RECT};
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow, IsWindowVisible};
+
+    let hwnd = id as usize as HWND;
+    unsafe {
+        if IsWindow(hwnd) == 0 || IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            return None;
+        }
+        // Hidden store apps and windows on other virtual desktops are "cloaked".
+        let mut cloaked = 0u32;
+        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, &mut cloaked as *mut u32 as _, 4);
+        if cloaked != 0 {
+            return None;
+        }
+        // The visible frame, without the invisible resize border.
+        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let size = std::mem::size_of::<RECT>() as u32;
+        if DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS as u32, &mut r as *mut RECT as _, size) != 0 {
+            return None;
+        }
+        Some(Rect { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+    }
 }
 
 /// Visible, normal app windows other than hers, front to back.
 #[cfg(target_os = "macos")]
 fn others_front_to_back(own: &WebviewWindow) -> Vec<Window> {
+    use core_graphics::window::{
+        kCGNullWindowID, kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly,
+    };
+    let scale = own.scale_factor().unwrap_or(1.0);
+    let own_pid = std::process::id() as f64;
+    let options = kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements;
+    mac::windows(options, kCGNullWindowID, scale)
+        .into_iter()
+        // Layer 0 holds normal app windows (not the menu bar, Dock or panels like hers).
+        .filter(|w| w.layer == 0.0 && w.pid != own_pid && w.alpha > 0.0)
+        .filter(|w| w.rect.right - w.rect.left >= (100.0 * scale) as i32 && w.rect.bottom - w.rect.top >= (50.0 * scale) as i32)
+        .map(|w| Window { id: w.id, rect: w.rect })
+        .collect()
+}
+
+/// Where a window is right now, or `None` once it is closed, hidden or minimized.
+/// Cheap enough to call many times a second. `id` comes from [`surroundings`];
+/// `scale` is her window's scale factor (window bounds come in points).
+#[cfg(target_os = "macos")]
+pub fn rect(id: u64, scale: f64) -> Option<Rect> {
+    use core_graphics::window::kCGWindowListOptionIncludingWindow;
+    mac::windows(kCGWindowListOptionIncludingWindow, id as u32, scale)
+        .into_iter()
+        .find(|w| w.id == id && w.on_screen)
+        .map(|w| w.rect)
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::Rect;
     use core_foundation::base::{CFType, TCFType};
+    use core_foundation::boolean::CFBoolean;
     use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
     use core_foundation::number::CFNumber;
     use core_foundation::string::{CFString, CFStringRef};
     use core_graphics::window::{
-        copy_window_info, kCGNullWindowID, kCGWindowAlpha, kCGWindowBounds, kCGWindowLayer,
-        kCGWindowListExcludeDesktopElements, kCGWindowListOptionOnScreenOnly, kCGWindowNumber,
-        kCGWindowOwnerPID,
+        copy_window_info, kCGWindowAlpha, kCGWindowBounds, kCGWindowIsOnscreen, kCGWindowLayer,
+        kCGWindowNumber, kCGWindowOwnerPID, CGWindowID, CGWindowListOption,
     };
+
+    pub struct Info {
+        pub id: u64,
+        pub rect: Rect,
+        pub layer: f64,
+        pub pid: f64,
+        pub alpha: f64,
+        pub on_screen: bool,
+    }
 
     type Dict = CFDictionary<CFString, CFType>;
-    let key = |k: CFStringRef| unsafe { CFString::wrap_under_get_rule(k) };
-    let number = |d: &Dict, k: &CFString| d.find(k).and_then(|v| v.downcast::<CFNumber>()).and_then(|n| n.to_f64());
 
-    // Window bounds are in points; her window's position is in physical pixels.
-    let scale = own.scale_factor().unwrap_or(1.0);
-    let own_pid = std::process::id() as f64;
-    let options = kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements;
-    let Some(list) = copy_window_info(options, kCGNullWindowID) else { return Vec::new() };
-    let (layer, pid, alpha, bounds, id) = unsafe {
-        (key(kCGWindowLayer), key(kCGWindowOwnerPID), key(kCGWindowAlpha), key(kCGWindowBounds), key(kCGWindowNumber))
-    };
-    let (x, y, w, h) = (
-        CFString::from_static_string("X"),
-        CFString::from_static_string("Y"),
-        CFString::from_static_string("Width"),
-        CFString::from_static_string("Height"),
-    );
+    fn number(d: &Dict, k: &CFString) -> Option<f64> {
+        d.find(k).and_then(|v| v.downcast::<CFNumber>()).and_then(|n| n.to_f64())
+    }
 
-    // The list comes front to back.
-    list.iter()
-        .filter_map(|item| {
-            let d: Dict = unsafe { CFDictionary::wrap_under_get_rule(*item as CFDictionaryRef) };
-            // Layer 0 holds normal app windows (not the menu bar, Dock or panels like hers).
-            if number(&d, &layer)? != 0.0 || number(&d, &pid)? == own_pid || number(&d, &alpha)? <= 0.0 {
-                return None;
-            }
-            let b = d.find(&bounds)?;
-            let b: Dict = unsafe { CFDictionary::wrap_under_get_rule(b.as_CFTypeRef() as CFDictionaryRef) };
-            let px = |v: f64| (v * scale).round() as i32;
-            let (left, top) = (number(&b, &x)?, number(&b, &y)?);
-            let (width, height) = (number(&b, &w)?, number(&b, &h)?);
-            let rect = Rect { left: px(left), top: px(top), right: px(left + width), bottom: px(top + height) };
-            (width >= 100.0 && height >= 50.0).then_some(Window { id: number(&d, &id)? as u64, rect })
-        })
-        .collect()
+    /// Windows as CoreGraphics lists them (front to back), with bounds in physical pixels.
+    pub fn windows(options: CGWindowListOption, relative_to: CGWindowID, scale: f64) -> Vec<Info> {
+        let key = |k: CFStringRef| unsafe { CFString::wrap_under_get_rule(k) };
+        let Some(list) = copy_window_info(options, relative_to) else { return Vec::new() };
+        let (layer, pid, alpha, bounds, id, on_screen) = unsafe {
+            (
+                key(kCGWindowLayer),
+                key(kCGWindowOwnerPID),
+                key(kCGWindowAlpha),
+                key(kCGWindowBounds),
+                key(kCGWindowNumber),
+                key(kCGWindowIsOnscreen),
+            )
+        };
+        let (x, y, w, h) = (
+            CFString::from_static_string("X"),
+            CFString::from_static_string("Y"),
+            CFString::from_static_string("Width"),
+            CFString::from_static_string("Height"),
+        );
+        list.iter()
+            .filter_map(|item| {
+                let d: Dict = unsafe { CFDictionary::wrap_under_get_rule(*item as CFDictionaryRef) };
+                let b = d.find(&bounds)?;
+                let b: Dict = unsafe { CFDictionary::wrap_under_get_rule(b.as_CFTypeRef() as CFDictionaryRef) };
+                // Bounds are in points; her window's position is in physical pixels.
+                let px = |v: f64| (v * scale).round() as i32;
+                let (left, top) = (number(&b, &x)?, number(&b, &y)?);
+                let (width, height) = (number(&b, &w)?, number(&b, &h)?);
+                Some(Info {
+                    id: number(&d, &id)? as u64,
+                    rect: Rect { left: px(left), top: px(top), right: px(left + width), bottom: px(top + height) },
+                    layer: number(&d, &layer).unwrap_or(0.0),
+                    pid: number(&d, &pid).unwrap_or(0.0),
+                    alpha: number(&d, &alpha).unwrap_or(1.0),
+                    on_screen: d
+                        .find(&on_screen)
+                        .and_then(|v| v.downcast::<CFBoolean>())
+                        .is_some_and(bool::from),
+                })
+            })
+            .collect()
+    }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
 fn others_front_to_back(_own: &WebviewWindow) -> Vec<Window> {
     Vec::new()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn rect(_id: u64, _scale: f64) -> Option<Rect> {
+    None
 }
 
 #[cfg(test)]

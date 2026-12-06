@@ -3,6 +3,7 @@ mod ledges;
 mod settings;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tauri::ipc::Response;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
@@ -73,6 +74,46 @@ fn walk_by(window: WebviewWindow, dx: i32) -> tauri::Result<bool> {
 #[tauri::command]
 fn surroundings(window: WebviewWindow) -> tauri::Result<ledges::Surroundings> {
     ledges::surroundings(&window)
+}
+
+/// Which follower may run: starting a new one or calling `unfollow` stops the old one.
+static FOLLOWER: AtomicU64 = AtomicU64::new(0);
+
+/// While she sits on window `id`, keep her window at `(dx, dy)` from that window's top-left
+/// corner, checking about every 8 ms so she moves smoothly with it. When the window closes,
+/// is minimized, or would push her above `ceiling` (maximized), sends "perch-lost" and stops.
+#[tauri::command]
+fn follow(window: WebviewWindow, id: u64, dx: i32, dy: i32, ceiling: i32) -> tauri::Result<()> {
+    let scale = window.scale_factor()?;
+    let me = FOLLOWER.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        let mut last = None;
+        while FOLLOWER.load(Ordering::SeqCst) == me {
+            match ledges::rect(id, scale) {
+                Some(r) if r.top + dy >= ceiling => {
+                    let pos = (r.left + dx, r.top + dy);
+                    if last != Some(pos) {
+                        last = Some(pos);
+                        let _ = window.set_position(PhysicalPosition::new(pos.0, pos.1));
+                    }
+                }
+                _ => {
+                    if FOLLOWER.load(Ordering::SeqCst) == me {
+                        let _ = window.emit("perch-lost", ());
+                    }
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    });
+    Ok(())
+}
+
+/// She stopped sitting: stop following the window under her.
+#[tauri::command]
+fn unfollow() {
+    FOLLOWER.fetch_add(1, Ordering::SeqCst);
 }
 
 /// Put her window's top-left corner here, in physical pixels (sitting, falling).
@@ -330,7 +371,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, walk_enabled, walk_by, surroundings, move_to])
+        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, walk_enabled, walk_by, surroundings, move_to, follow, unfollow])
         // Drop a .vrm file or a .zip character pack onto her to import it.
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {

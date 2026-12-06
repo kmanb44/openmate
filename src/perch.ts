@@ -1,8 +1,10 @@
 // Sitting on other windows: drop her with her seat or feet near the top edge of another
 // app's window and she sits on it, legs over the edge. She moves with that window, and
 // falls (onto a window edge below, or the bottom of the screen) when it closes or is
-// minimized. Rust lists the windows (Windows and macOS; elsewhere there are none).
+// minimized. Rust lists the windows (Windows and macOS; elsewhere there are none) and
+// moves her along with the window she sits on.
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type { Life } from "./life";
 
@@ -21,8 +23,6 @@ interface Surroundings {
 
 /** How far from an edge she can be dropped and still sit on it, in CSS pixels. */
 const SNAP = 50;
-/** How often she checks the window she sits on, in milliseconds. */
-const FOLLOW_EVERY = 100;
 /** Falling acceleration, in CSS pixels per second squared. */
 const GRAVITY = 3000;
 
@@ -31,17 +31,39 @@ export function createPerch(life: Life) {
   const look = () => invoke<Surroundings>("surroundings");
   const moveTo = (x: number, y: number) => invoke("move_to", { x: Math.round(x), y: Math.round(y) });
 
-  // The window she sits on, and where she is on it.
-  let seat: { id: number; offset: number; x: number; y: number } | null = null;
-  let follow: number | undefined;
-  let checking = false;
+  // The window she sits on. Rust keeps her on it (see `follow` in lib.rs).
+  let seat: { id: number } | null = null;
   let fallId = 0; // a new fall, or picking her up, ends the previous fall
 
   function standUp() {
     seat = null;
-    clearInterval(follow);
+    invoke("unfollow");
     life.setSitting(false);
   }
+
+  /** Have Rust keep her seat on the top edge of window `id`, wherever it goes. */
+  async function sitOn(id: number) {
+    const around = await look();
+    const under = around.windows.find((w) => w.id === id);
+    if (!under || seat?.id !== id) return;
+    const pos = await appWindow.outerPosition();
+    const dy = -Math.round(life.body().seatY * devicePixelRatio);
+    await invoke("follow", { id, dx: pos.x - under.rect.left, dy, ceiling: around.ceiling });
+  }
+
+  // The window under her closed, was minimized or maximized: she falls.
+  listen("perch-lost", async () => {
+    if (!seat) return;
+    const fromId = seat.id;
+    standUp();
+    const [around, pos] = await Promise.all([look(), appWindow.outerPosition()]);
+    fall(pos.x, pos.y, around, fromId);
+  });
+
+  // Resizing her moves her seat; sit back down on the same edge.
+  appWindow.onResized(() => {
+    if (seat) sitOn(seat.id);
+  });
 
   /** She came to rest: sit on a window edge if one is close to her seat or feet. */
   async function landed() {
@@ -62,44 +84,11 @@ export function createPerch(life: Life) {
       if (l.top - body.seatY * scale < around.ceiling) continue;
       if (!best || Math.abs(l.top - seatY) < Math.abs(best.top - seatY)) best = l;
     }
-    const target = best && around.windows.find((w) => w.id === best!.id);
-    if (!best || !target) return;
-    const y = best.top - body.seatY * scale;
-    seat = { id: best.id, offset: pos.x - target.rect.left, x: pos.x, y };
-    life.movingWindow();
-    await moveTo(pos.x, y);
-    life.setSitting(true);
-    clearInterval(follow);
-    follow = setInterval(check, FOLLOW_EVERY);
-  }
-
-  /** While she sits: move with the window, or fall when it is gone. */
-  async function check() {
-    if (!seat || checking) return;
-    checking = true;
-    try {
-      const around = await look();
-      if (!seat) return;
-      const under = around.windows.find((w) => w.id === seat!.id);
-      const y = under ? under.rect.top - life.body().seatY * devicePixelRatio : 0;
-      if (!under || y < around.ceiling) {
-        // Closed, minimized, or moved to the very top (maximized): she falls.
-        const { x, y: fromY } = seat;
-        const fromId = seat.id;
-        standUp();
-        fall(x, fromY, around, fromId);
-        return;
-      }
-      const x = under.rect.left + seat.offset;
-      if (Math.abs(x - seat.x) >= 1 || Math.abs(y - seat.y) >= 1) {
-        seat.x = x;
-        seat.y = y;
-        life.movingWindow();
-        await moveTo(x, y);
-      }
-    } finally {
-      checking = false;
-    }
+    if (!best) return;
+    seat = { id: best.id };
+    life.setSitting(true); // from here on, window moves are the window under her moving
+    await moveTo(pos.x, best.top - body.seatY * scale);
+    await sitOn(best.id);
   }
 
   /** Drop straight down onto the first window edge below her feet, or the bottom of the screen. */
