@@ -34,7 +34,13 @@ export interface LifeOptions {
 
 export type Life = ReturnType<typeof bringToLife>;
 
-export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: number, options: LifeOptions) {
+export function bringToLife(
+  vrm: VRM,
+  camera: THREE.PerspectiveCamera,
+  frontCamera: THREE.PerspectiveCamera,
+  headY: number,
+  options: LifeOptions,
+) {
   // rotateVRM0 turns VRM 0.x models around, which flips their bones' x and z axes.
   const s = vrm.meta.metaVersion === "0" ? -1 : 1;
   const bone = (name: VRMHumanBoneName) => vrm.humanoid.getNormalizedBoneNode(name);
@@ -190,8 +196,8 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   const swingAxis = new THREE.Vector3();
 
   /** Screen pixel of a world point. */
-  const toPixel = (p: THREE.Vector3): [number, number] => {
-    v.copy(p).project(camera);
+  const toPixel = (p: THREE.Vector3, from = camera): [number, number] => {
+    v.copy(p).project(from);
     return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight];
   };
 
@@ -292,6 +298,11 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
     speak(envelope: number[], hop: number, expression: string | null) {
       speech = envelope.length ? { envelope, hop, start: performance.now() / 1000 } : null;
       if (speech) voiceFace = expression;
+    },
+
+    /** Where her seat is in the window when seen from the front, as she is once sitting, in CSS pixels. */
+    frontSeatY() {
+      return toPixel(v.set(0, seatY, 0), frontCamera)[1];
     },
 
     /** Tray → Behavior: whether she walks on her own, and how often she does things. */

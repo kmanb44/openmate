@@ -68,7 +68,7 @@ export function createPerch(life: Life) {
     const under = around.windows.find((w) => w.id === id);
     if (!under || seat?.id !== id) return;
     const pos = await appWindow.outerPosition();
-    const dy = -Math.round(life.body().seatY * devicePixelRatio);
+    const dy = -Math.round(life.frontSeatY() * devicePixelRatio);
     await invoke("follow", { id, dx: pos.x - under.rect.left, dy, ceiling: around.ceiling });
   }
 
@@ -105,13 +105,13 @@ export function createPerch(life: Life) {
       // Anywhere from a little above her seat to a little below her feet.
       if (l.top < seatY - SNAP * scale || l.top > feetY + SNAP * scale) continue;
       // Sitting there must not push her head off the top of the screen.
-      if (l.top - body.seatY * scale < around.ceiling) continue;
+      if (l.top - life.frontSeatY() * scale < around.ceiling) continue;
       if (!best || Math.abs(l.top - seatY) < Math.abs(best.top - seatY)) best = l;
     }
     if (best) {
       seat = { id: best.id };
       life.setSitting(true); // from here on, window moves are the window under her moving
-      await moveTo(pos.x, best.top - body.seatY * scale);
+      await moveTo(pos.x, best.top - life.frontSeatY() * scale);
       await sitOn(best.id);
     } else if (behavior.gravity && feetY < around.floor - 3 * scale) {
       fall(pos.x, pos.y, around, -1);

@@ -79,9 +79,16 @@ controls.enablePan = false;
 controls.enableZoom = false;
 controls.enableDamping = true;
 controls.dampingFactor = 0.08; // lower = longer glide
+// The view from the front, as it is before anyone turns her: she returns to it when she sits.
+const frontCamera = camera.clone();
+frontCamera.lookAt(controls.target);
+frontCamera.updateMatrixWorld();
+const front = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+const view = new THREE.Spherical();
+const offset = new THREE.Vector3();
 
 // Breathing, blinking, looking at the cursor and reacting to clicks and being carried.
-const life = bringToLife(vrm, camera, headY, {
+const life = bringToLife(vrm, camera, frontCamera, headY, {
   walkBy: (dx) => invoke<boolean>("walk_by", { dx }),
   onLanded: () => perch.landed(),
   say: (trigger) => invoke("voice_trigger", { trigger }),
@@ -202,7 +209,16 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1); // no jump after the window was hidden
   life.update(dt, cursor);
   vrm.update(dt);
-  controls.enabled = !life.isSitting(); // no turning her while she sits on a window
+  // No turning her while she sits on a window, and she turns back to face you.
+  const sitting = life.isSitting();
+  controls.enabled = !sitting;
+  if (sitting) {
+    view.setFromVector3(offset.subVectors(camera.position, controls.target));
+    const rate = 1 - Math.exp(-dt * 6);
+    view.theta += Math.atan2(Math.sin(front.theta - view.theta), Math.cos(front.theta - view.theta)) * rate;
+    view.phi += (front.phi - view.phi) * rate;
+    camera.position.setFromSpherical(view).add(controls.target);
+  }
   controls.update(); // runs the glide
   renderer.render(scene, camera);
   if (cursorMoved) {
