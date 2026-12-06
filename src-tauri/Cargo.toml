@@ -37,3 +37,14 @@ strip = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-nspanel = "2.1"
+# Listing other apps' windows, so she can sit on them.
+core-foundation = "0.10"
+core-graphics = "0.25"
+
+[target.'cfg(windows)'.dependencies]
+# Listing other apps' windows, so she can sit on them.
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_UI_WindowsAndMessaging",
+] }

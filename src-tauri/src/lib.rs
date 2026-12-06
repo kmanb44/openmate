@@ -1,4 +1,5 @@
 mod characters;
+mod ledges;
 mod settings;
 
 use std::path::PathBuf;
@@ -66,6 +67,18 @@ fn walk_by(window: WebviewWindow, dx: i32) -> tauri::Result<bool> {
     let x = (pos.x + dx).clamp(min, max);
     window.set_position(PhysicalPosition::new(x, pos.y))?;
     Ok(x == pos.x + dx)
+}
+
+/// Other apps' windows and the edges she could sit on, plus her monitor's work area.
+#[tauri::command]
+fn surroundings(window: WebviewWindow) -> tauri::Result<ledges::Surroundings> {
+    ledges::surroundings(&window)
+}
+
+/// Put her window's top-left corner here, in physical pixels (sitting, falling).
+#[tauri::command]
+fn move_to(window: WebviewWindow, x: i32, y: i32) -> tauri::Result<()> {
+    window.set_position(PhysicalPosition::new(x, y))
 }
 
 /// Whether she may walk around on her own (tray → Walk around).
@@ -317,7 +330,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, walk_enabled, walk_by])
+        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, walk_enabled, walk_by, surroundings, move_to])
         // Drop a .vrm file or a .zip character pack onto her to import it.
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {

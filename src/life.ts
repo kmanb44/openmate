@@ -23,7 +23,11 @@ const MOTION_LENGTH: Record<Motion, number> = { stretch: 3, tilt: 2.5, lean: 3 }
 export interface LifeOptions {
   /** Move her window sideways by whole physical pixels; resolves false at a screen edge. */
   walkBy(dx: number): Promise<boolean>;
+  /** She was carried (or fell) and has come to rest. */
+  onLanded(): void;
 }
+
+export type Life = ReturnType<typeof bringToLife>;
 
 export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: number, options: LifeOptions) {
   // rotateVRM0 turns VRM 0.x models around, which flips their bones' x and z axes.
@@ -53,6 +57,9 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   holder.add(vrm.scene);
   vrm.scene.position.y = -headY;
   const baseYaw = vrm.scene.rotation.y; // VRM 0.x models are already turned around
+
+  // Where she sits: just under her hip joints, measured once in the rest pose.
+  const seatY = upperLegs[0] ? upperLegs[0].getWorldPosition(new THREE.Vector3()).y - 0.04 * headY : headY * 0.45;
 
   // Her eyes follow this point (three-vrm moves them within the model's own limits).
   const lookPoint = new THREE.Object3D();
@@ -110,6 +117,10 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   let stepInFlight = false;
   let bodyYaw = 0;
 
+  // Sitting on the top edge of another window, legs over the edge.
+  let sitting = false;
+  let sitWeight = 0;
+
   const v = new THREE.Vector3();
   const headWorld = new THREE.Vector3();
   const right = new THREE.Vector3();
@@ -132,9 +143,22 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       motion = null;
     },
 
-    /** The window is being resized; its position changes too, but she is not being carried. */
-    resizing() {
+    /** The app is about to move or resize her window: she is not being carried. */
+    movingWindow() {
       ignoreMovesUntil = t + 0.4;
+    },
+
+    /** Sit down (legs over a window edge) or stand up. */
+    setSitting(on: boolean) {
+      sitting = on;
+      if (on) walk = null;
+    },
+
+    /** Where her seat, her feet and her middle are in the window, in CSS pixels. */
+    body() {
+      const seat = toPixel(v.set(0, seatY, 0));
+      const feet = toPixel(v.set(0, 0, 0));
+      return { centerX: seat[0], seatY: seat[1], feetY: feet[1] };
     },
 
     /** Whether she may walk around on her own (tray → Walk around). */
@@ -171,7 +195,9 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
         held = false;
         pressedAt = null;
         bobSpeed -= headY * 0.25; // settles onto her feet
+        options.onLanded();
       }
+      sitWeight += ((sitting && !held ? 1 : 0) - sitWeight) * ease(dt, 6);
       if (t - lastPosAt > 0.08) velocityX *= Math.exp(-dt * 20);
       heldWeight += ((held ? 1 : 0) - heldWeight) * ease(dt, 10);
 
@@ -220,7 +246,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       if (!busy && !walk && !motion && t > nextAct) {
         nextAct = t + ACT_EVERY[0] + Math.random() * (ACT_EVERY[1] - ACT_EVERY[0]);
         // Walking needs the cursor too: without it (Wayland) the window cannot be moved either.
-        if (walkAllowed && lastCursor && Math.random() < 0.5) {
+        if (walkAllowed && !sitting && lastCursor && Math.random() < 0.5) {
           walk = { dir: Math.random() < 0.5 ? -1 : 1, left: 150 + Math.random() * 350 };
         } else {
           const kinds: Motion[] = ["stretch", "tilt", "lean"];
@@ -282,11 +308,13 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       const arm = s * (1.3 - 0.35 * heldWeight - 1.9 * stretch);
       upperArms[0].rotation.set(s * 0.25 * stride, 0, -arm);
       upperArms[1].rotation.set(s * -0.25 * stride, 0, arm);
-      // Legs dangle forward with bent knees while carried, and step while walking.
-      upperLegs[0]?.rotation.set(s * (-0.15 * heldWeight - 0.35 * stride), 0, 0);
-      upperLegs[1]?.rotation.set(s * (-0.15 * heldWeight + 0.35 * stride), 0, 0);
-      lowerLegs[0]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(1)), 0, 0);
-      lowerLegs[1]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(-1)), 0, 0);
+      // Legs dangle forward with bent knees while carried, step while walking, and hang
+      // over the edge, kicking gently, while she sits.
+      const kick = (side: number) => sitWeight * 0.15 * Math.sin(t * 2.2 + side * 1.6);
+      upperLegs[0]?.rotation.set(s * (-0.15 * heldWeight - 0.35 * stride - 1.45 * sitWeight), 0, 0);
+      upperLegs[1]?.rotation.set(s * (-0.15 * heldWeight + 0.35 * stride - 1.45 * sitWeight), 0, 0);
+      lowerLegs[0]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(1) + 1.45 * sitWeight + kick(1)), 0, 0);
+      lowerLegs[1]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(-1) + 1.45 * sitWeight + kick(-1)), 0, 0);
 
       // ── Where she looks ──
       if (cursor && (!lastCursor || Math.hypot(cursor[0] - lastCursor[0], cursor[1] - lastCursor[1]) > 2)) {

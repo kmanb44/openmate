@@ -8,6 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { bringToLife } from "./life";
+import { createPerch } from "./perch";
 
 const appWindow = getCurrentWindow();
 
@@ -71,7 +72,11 @@ controls.dampingFactor = 0.08; // lower = longer glide
 // Breathing, blinking, looking at the cursor and reacting to clicks and being carried.
 const life = bringToLife(vrm, camera, headY, {
   walkBy: (dx) => invoke<boolean>("walk_by", { dx }),
+  onLanded: () => perch.landed(),
 });
+// Sitting on other windows' top edges.
+const perch = createPerch(life);
+setTimeout(() => perch.landed(), 1000); // she was left on a window edge last time
 invoke<boolean>("walk_enabled").then(life.setWalkAllowed);
 listen<boolean>("walk", ({ payload }) => life.setWalkAllowed(payload));
 appWindow.onMoved(({ payload }) => life.windowMoved(payload.x / devicePixelRatio, payload.y / devicePixelRatio));
@@ -85,6 +90,7 @@ renderer.domElement.addEventListener(
     if (e.button !== 0) return;
     e.stopImmediatePropagation();
     life.pressed();
+    perch.pressed();
     appWindow.startDragging();
   },
   { capture: true },
@@ -95,7 +101,7 @@ renderer.domElement.addEventListener(
   "wheel",
   (e) => {
     e.preventDefault();
-    life.resizing();
+    life.movingWindow();
     invoke("resize_by", { factor: Math.exp(-e.deltaY * 0.001) });
   },
   { passive: false },
