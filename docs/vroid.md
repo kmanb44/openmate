@@ -23,6 +23,9 @@ A character pack is a `.zip` holding:
 
 - exactly one `.vrm` model (any file name),
 - optionally `character.toml` with the name to show, e.g. `name = "Luka"`,
+- optionally an `animations/` folder of `.vrma` clips (VRM Animation): she plays one now and then while standing idle. Only the bones' rotations are used, so a clip never walks her off somewhere or changes her face. The Blender VRM Add-on, among other tools, can export `.vrma`.
 - anything else that belongs to her (voicelines will go here later).
+
+You can also add clips to an imported character later: Tray → **Character** → **Open characters folder**, open her folder, make an `animations` folder and put `.vrma` files in it. Switch characters (or restart) to load them.
 
 The files can be at the top of the zip or inside one folder, so zipping a character's folder works. Drop the zip onto her, or import it from the tray menu, like a `.vrm`. Only share packs whose model allows redistribution.

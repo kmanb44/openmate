@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@pixiv/three-vrm": "3.4.1",
+    "@pixiv/three-vrm-animation": "^3.4.1",
     "@tauri-apps/api": "^2.13.0",
     "three": "0.179.1"
   },

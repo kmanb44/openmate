@@ -77,6 +77,45 @@ pub fn model_path(app: &AppHandle, id: &str) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// Largest animation clip she will load.
+const MAX_CLIP_BYTES: u64 = 50 * 1024 * 1024;
+
+/// A clip name as listed by [`animations`]: a plain `.vrma` file name, nothing that could
+/// point outside the character's `animations/` folder.
+fn is_clip_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('.')
+        && !name.contains(['/', '\\', ':'])
+        && name.to_ascii_lowercase().ends_with(".vrma")
+}
+
+/// The `.vrma` animation clips in a character's `animations/` folder, by file name.
+/// The built-in character has none.
+pub fn animations(app: &AppHandle, id: &str) -> Vec<String> {
+    let Some(dir) = model_path(app, id).and_then(|m| Some(m.parent()?.join("animations"))) else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.metadata().is_ok_and(|m| m.is_file() && m.len() <= MAX_CLIP_BYTES))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| is_clip_name(name))
+        .collect();
+    names.sort();
+    names
+}
+
+/// The file of one clip listed by [`animations`].
+pub fn animation_path(app: &AppHandle, id: &str, name: &str) -> Option<PathBuf> {
+    if !is_clip_name(name) {
+        return None;
+    }
+    let path = model_path(app, id)?.parent()?.join("animations").join(name);
+    path.is_file().then_some(path)
+}
+
 /// The chosen character, or the built-in one if none was chosen or it was deleted.
 pub fn selected(app: &AppHandle) -> String {
     match settings::load(app).character {
@@ -563,6 +602,17 @@ mod tests {
         fs::write(&not_zip, "plain text").unwrap();
         assert!(stage(&root, &not_zip).err().unwrap().contains("not a readable zip"));
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0, "staging folders must be removed");
+    }
+
+    #[test]
+    fn only_plain_vrma_file_names_are_clips() {
+        assert!(is_clip_name("wave.vrma"));
+        assert!(is_clip_name("Happy Dance.VRMA"));
+        assert!(!is_clip_name("../model.vrma"));
+        assert!(!is_clip_name("sub\\wave.vrma"));
+        assert!(!is_clip_name("C:wave.vrma"));
+        assert!(!is_clip_name(".hidden.vrma"));
+        assert!(!is_clip_name("wave.glb"));
     }
 
     #[test]

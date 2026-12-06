@@ -4,6 +4,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
+import { VRMAnimationLoaderPlugin, createVRMAnimationClip, type VRMAnimation } from "@pixiv/three-vrm-animation";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -86,6 +87,28 @@ invoke<Behavior>("behavior").then(applyBehavior);
 listen<Behavior>("behavior", ({ payload }) => applyBehavior(payload));
 // Tray → Move to: she was put on another screen.
 listen("placed", () => perch.placed());
+
+// Animation clips from her character pack (`animations/*.vrma`), played now and then.
+async function loadClips(): Promise<THREE.AnimationClip[]> {
+  const names = await invoke<string[]>("character_animations").catch(() => [] as string[]);
+  const clipLoader = new GLTFLoader();
+  clipLoader.register((parser) => new VRMAnimationLoaderPlugin(parser));
+  const clips: THREE.AnimationClip[] = [];
+  for (const name of names) {
+    try {
+      const file = await invoke<ArrayBuffer>("character_animation", { name });
+      const animation: VRMAnimation | undefined = (await clipLoader.parseAsync(file, "")).userData.vrmAnimations?.[0];
+      if (!animation) throw new Error("not a VRM animation");
+      const clip = createVRMAnimationClip(animation, vrm);
+      clip.name = name;
+      clips.push(clip);
+    } catch (e) {
+      console.error(`Could not load the animation ${name}; skipping it.`, e);
+    }
+  }
+  return clips;
+}
+loadClips().then(life.setClips);
 appWindow.onMoved(({ payload }) => life.windowMoved(payload.x / devicePixelRatio, payload.y / devicePixelRatio));
 
 // Left-drag picks up the whole window, so she moves across the desktop.

@@ -134,6 +134,23 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   // Jumping onto or off a window: a crouch, then tucked legs in the air (the window moves).
   let jumping = false;
   let jumpWeight = 0;
+
+  // Animation clips (.vrma) from her character pack, played now and then while she stands idle.
+  // Only bone rotations are used: a clip never moves her body around or changes her face.
+  const mixer = new THREE.AnimationMixer(vrm.scene);
+  let clips: THREE.AnimationClip[] = [];
+  let playing: { start: number; end: number; nodes: THREE.Object3D[] } | null = null;
+  const before: THREE.Quaternion[] = [];
+  const blended = new THREE.Quaternion();
+  const playClip = (clip: THREE.AnimationClip) => {
+    mixer.stopAllAction();
+    const action = mixer.clipAction(clip);
+    action.reset().setLoop(THREE.LoopOnce, 1).play();
+    action.clampWhenFinished = true;
+    const names = new Set(clip.tracks.map((track) => THREE.PropertyBinding.parseTrackName(track.name).nodeName));
+    const nodes = [...names].flatMap((name) => vrm.scene.getObjectByName(name) ?? []);
+    playing = { start: t, end: t + clip.duration, nodes };
+  };
   let walkWeight = 0;
   let walkPhase = 0;
   let stepRemainder = 0;
@@ -165,6 +182,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       endWalk(false);
       motion = null;
       jumping = false;
+      if (playing) playing.end = Math.min(playing.end, t + 0.3);
     },
 
     /** The app is about to move or resize her window: she is not being carried. */
@@ -198,9 +216,17 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       });
     },
 
-    /** Not busy with anything: no walk, motion, jump, carrying, petting or click reaction. */
+    /** Not busy with anything: no walk, motion, clip, jump, carrying, petting or click reaction. */
     isIdle() {
-      return !held && !walk && !motion && !jumping && pressedAt === null && petWeight < 0.1 && t - happyAt > 2;
+      return (
+        !held && !walk && !motion && !playing && !jumping && pressedAt === null && petWeight < 0.1 && t - happyAt > 2
+      );
+    },
+
+    /** Her character's animation clips; she plays them now and then instead of a stretch or tilt. */
+    setClips(loaded: THREE.AnimationClip[]) {
+      for (const clip of loaded) clip.tracks = clip.tracks.filter((track) => track.name.endsWith(".quaternion"));
+      clips = loaded.filter((clip) => clip.tracks.length > 0 && clip.duration > 0);
     },
 
     /** Where her seat, her feet and her middle are in the window, in CSS pixels. */
@@ -298,12 +324,14 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       // ── Things she does on her own ──
       const busy = held || happy > 0 || petWeight > 0.1 || pressedAt !== null || jumping;
       if (busy) nextAct = Math.max(nextAct, t + 5);
-      if (!busy && !walk && !motion && t > nextAct) {
+      if (!busy && !walk && !motion && !playing && t > nextAct) {
         const [least, most] = ACT_EVERY[activity];
         nextAct = t + least + Math.random() * (most - least);
         // Walking needs the cursor too: without it (Wayland) the window cannot be moved either.
         if (walkAllowed && !sitting && lastCursor && Math.random() < 0.5) {
           walk = { dir: Math.random() < 0.5 ? -1 : 1, left: 150 + Math.random() * 350 };
+        } else if (clips.length && !sitting && Math.random() < 0.6) {
+          playClip(clips[Math.floor(Math.random() * clips.length)]);
         } else {
           const kinds: Motion[] = ["stretch", "tilt", "lean"];
           motion = { kind: kinds[Math.floor(Math.random() * kinds.length)], start: t };
@@ -457,6 +485,22 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       }
       const b = (t - blinkStart) / 0.15; // a blink takes 0.15 s
       setExpression("blink", b >= 0 && b < 1 ? Math.sin(b * Math.PI) : 0);
+
+      // ── An animation clip, blended over everything above (fading in and out over 0.4 s) ──
+      if (playing) {
+        // Anything that needs her body (carrying, walking, sitting, jumping, petting) ends it.
+        if (busy || walk || sitting) playing.end = Math.min(playing.end, t + 0.3);
+        const weight = Math.max(0, Math.min((t - playing.start) / 0.4, 1, (playing.end - t) / 0.4));
+        if (t >= playing.end) {
+          playing = null;
+          mixer.stopAllAction();
+        } else {
+          const { nodes } = playing;
+          nodes.forEach((node, i) => (before[i] = (before[i] ?? new THREE.Quaternion()).copy(node.quaternion)));
+          mixer.update(dt);
+          nodes.forEach((node, i) => node.quaternion.copy(blended.copy(before[i]).slerp(node.quaternion, weight)));
+        }
+      }
     },
   };
 }

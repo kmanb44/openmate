@@ -201,6 +201,20 @@ async fn character_model(app: AppHandle) -> Result<Response, String> {
     }
 }
 
+/// The chosen character's animation clips (`animations/*.vrma` in her folder), by file name.
+#[tauri::command]
+fn character_animations(app: AppHandle) -> Vec<String> {
+    characters::animations(&app, &characters::selected(&app))
+}
+
+/// One clip listed by `character_animations`.
+#[tauri::command]
+async fn character_animation(app: AppHandle, name: String) -> Result<Response, String> {
+    let path = characters::animation_path(&app, &characters::selected(&app), &name)
+        .ok_or_else(|| format!("No animation called {name}"))?;
+    std::fs::read(path).map(Response::new).map_err(|e| e.to_string())
+}
+
 /// The tray / menu-bar menu. Rebuilt whenever what it shows changes.
 fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let current = characters::selected(app);
@@ -466,7 +480,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, behavior, walk_by, surroundings, move_to, follow, unfollow])
+        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, character_animations, character_animation, behavior, walk_by, surroundings, move_to, follow, unfollow])
         // Drop a .vrm file or a .zip character pack onto her to import it.
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
