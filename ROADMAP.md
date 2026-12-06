@@ -106,13 +106,27 @@ Verified here on Windows: falling when let go in mid-air; a full climb cycle wit
 
 *Status:* done, apart from the hand checks above.
 
-### 5. Voicelines (later)
+### 5. Voicelines
 
 - A `voicelines/` folder in the character pack plus a manifest mapping **triggers** (app start greeting, click, pet, drag, idle, time of day) to clips, each with an optional expression.
 - Playback reuses the existing volume-driven mouth.
 - Volume, mute and quiet hours from the tray.
 - Audio formats: check which ones every OS webview plays (Ogg support differs between WebKit and WebView2), or decode in Rust so every OS behaves the same.
 - Docs note: only share voice packs you have the rights to.
+
+*Status:* built (`src-tauri/src/voice.rs`, guide in `docs/vroid.md`).
+
+**Decided: Rust decodes and plays the audio** (`rodio`), not the webview. Every OS plays the same formats (Ogg Vorbis, MP3, WAV, FLAC; not Opus or AAC), and a greeting can play before anyone has clicked, which webviews may block. The sound device is opened per clip, so nothing holds it while she is silent, and a changed default device is picked up on the next clip. The cost: Linux builds need ALSA (`libasound2-dev` in CI, `libasound2` / `alsa-lib` as deb / rpm dependencies).
+
+**Manifest:** `voicelines/voicelines.toml`, a list of `[[line]]` entries with `file`, `trigger` and an optional `expression`. Triggers: `start`, `click`, `pet`, `pickup`, `drop`, `idle`, plus `morning`, `afternoon`, `evening` and `night`, which join the `start` and `idle` choices during that part of the day. The importer reports problems in the manifest under "Good to know".
+
+**Behavior:** the page reports what happened and Rust picks a line, not the last one again unless it is the only one. She never talks over herself: triggers are ignored while a line plays and for 1 s after. Rust works out the loudness every 30 ms and sends it to the page, which opens the `aa` expression to match and holds the line's expression. The usual faces no longer shut her mouth (`overrideMouth` is off for them), so her lips still move while she smiles. Idle lines come every 300–900, 120–420 or 45–150 s (Calm, Normal, Lively). Hiding her stops the line and keeps her silent until she is shown again.
+
+**Tray → Voice:** Mute; volume 25 / 50 / 75 / 100% (75 by default, on a curve, so 50% sounds about half as loud); Quiet hours on or off (off by default, 22:00–07:00). Other times go in `settings.toml` (`quiet_from`, `quiet_to`) until the settings window.
+
+Verified here on Windows, in the dev build, with generated speech clips and the speaker level measured: greeting at startup with no click; click, pet, pickup, drop and idle each play their line, covering Ogg, MP3, FLAC and WAV; her mouth moves while she smiles; volume 100 / 75 / 25 peak at 0.81 / 0.46 / 0.05, matching the curve; mute and quiet hours stay silent (set in `settings.toml`, which is what the tray writes); a full-screen window stops a playing line and she stays silent while hidden; repeated clicks and carries during lines kept working. 27 unit tests cover the manifest, unsafe names, choosing lines, quiet hours, loudness and decoding a WAV.
+
+Not verified: the tray's Voice menu by hand, macOS, Linux audio (CI only compiles it), sync of her mouth by eye and ear, real voice recordings, a VRM 0.x model's mouth, and importing a pack with voicelines in the running app. One early test run left her ignoring clicks until a restart, before the `pickup` / `drop` fix. Later runs did not reproduce it (3 full rounds, a soak of 10 click-and-carry rounds, 6 probed clicks), and the cause was not found, so watch for it.
 
 ### 6. Settings and first run
 
@@ -141,4 +155,4 @@ Verified here on Windows: falling when let go in mid-air; a full climb cycle wit
 
 ## Not verified
 
-macOS window levels and Spaces behavior, unsigned-app Gatekeeper steps on the newest macOS, per-OS click-through behavior, webview audio formats and Wayland limits come from general knowledge, not from running anything here. Confirm each on real hardware in milestones 1 and 2.
+macOS window levels and Spaces behavior, unsigned-app Gatekeeper steps on the newest macOS, per-OS click-through behavior and Wayland limits come from general knowledge, not from running anything here. Confirm each on real hardware in milestones 1 and 2.

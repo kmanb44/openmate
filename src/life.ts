@@ -14,6 +14,8 @@ const IDLE_AFTER = 6;
 /** Time between things she does on her own (a stretch, a walk), in seconds, by activity level. */
 export type Activity = "calm" | "normal" | "lively";
 const ACT_EVERY: Record<Activity, [number, number]> = { calm: [30, 80], normal: [15, 40], lively: [6, 18] };
+/** Time between idle voicelines, in seconds: rarer than her movements, since sound interrupts you. */
+const TALK_EVERY: Record<Activity, [number, number]> = { calm: [300, 900], normal: [120, 420], lively: [45, 150] };
 /** Walking speed, in head heights per second, and steps per second. */
 const WALK_SPEED = 0.3;
 const STEPS_PER_SECOND = 1.6;
@@ -26,6 +28,8 @@ export interface LifeOptions {
   walkBy(dx: number): Promise<boolean>;
   /** She was carried (or fell) and has come to rest. */
   onLanded(): void;
+  /** Something happened that she might have a voiceline for. */
+  say(trigger: "click" | "pet" | "pickup" | "drop" | "idle"): void;
 }
 
 export type Life = ReturnType<typeof bringToLife>;
@@ -60,6 +64,11 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   };
   // Eyes closed in contentment while petted; models without "relaxed" smile instead.
   const petFace = hasExpression("relaxed") ? "relaxed" : "happy";
+  // Models often let these faces shut the mouth, which would stop her lips moving as she speaks.
+  for (const face of ["happy", "angry", "sad", "relaxed", "surprised"]) {
+    const expression = expressions?.getExpression(face);
+    if (expression) expression.overrideMouth = "none";
+  }
 
   // She hangs from a point at head height, so she swings like she is held up there.
   const holder = new THREE.Group();
@@ -118,6 +127,16 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   let bob = 0;
   let bobSpeed = 0;
   let happyAt = -Infinity;
+
+  // Speaking: her mouth follows how loud the voiceline is, and her face holds its expression.
+  // Timed by the real clock: the sound keeps going even if frames are dropped.
+  let speech: { envelope: number[]; hop: number; start: number } | null = null;
+  let mouth = 0;
+  let voiceFace: string | null = null;
+  let voiceFaceWeight = 0;
+  let wasPetting = false;
+  let carried = false; // picked up by hand, as opposed to the window moving some other way
+  let nextTalk = TALK_EVERY.normal[0];
 
   // Things she does on her own.
   let walkAllowed = true;
@@ -236,6 +255,12 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       return { centerX: seat[0], seatY: seat[1], feetY: feet[1] };
     },
 
+    /** A voiceline started (`envelope`: loudness every `hop` seconds), or stopped if it is empty. */
+    speak(envelope: number[], hop: number, expression: string | null) {
+      speech = envelope.length ? { envelope, hop, start: performance.now() / 1000 } : null;
+      if (speech) voiceFace = expression;
+    },
+
     /** Tray → Behavior: whether she walks on her own, and how often she does things. */
     setBehavior(allowed: boolean, level: Activity) {
       walkAllowed = allowed;
@@ -243,6 +268,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       if (level !== activity) {
         activity = level;
         nextAct = Math.min(nextAct, t + ACT_EVERY[level][1]);
+        nextTalk = Math.min(nextTalk, t + TALK_EVERY[level][1]);
       }
     },
 
@@ -256,6 +282,11 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       lastPosAt = t;
       // Moves while walking or sitting come from the app (or the window she sits on), not from you.
       if (t < ignoreMovesUntil || walk || sitting || jumping) return;
+      // Only your hand counts as picking her up, not a window restored at startup.
+      if (!held && pressedAt !== null) {
+        carried = true;
+        options.say("pickup");
+      }
       held = true;
       lastMove = t;
       if (pressedAt !== null) pressMoved = true;
@@ -270,11 +301,14 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
         pressedAt = null;
         happyAt = t;
         bobSpeed += headY * 0.3; // a little hop
+        options.say("click");
       }
       if (held && t - lastMove > LAND_AFTER) {
         held = false;
         pressedAt = null;
         bobSpeed -= headY * 0.25; // settles onto her feet
+        if (carried) options.say("drop");
+        carried = false;
         options.onLanded();
       }
       sitWeight += ((sitting && !held ? 1 : 0) - sitWeight) * ease(dt, 6);
@@ -320,10 +354,17 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       while (strokes.length && t - strokes[0] > 1) strokes.shift();
       const petting = strokes.length >= 2;
       petWeight += ((petting ? 1 : 0) - petWeight) * ease(dt, petting ? 4 : 1.5);
+      if (petting && !wasPetting) options.say("pet");
+      wasPetting = petting;
 
       // ── Things she does on her own ──
       const busy = held || happy > 0 || petWeight > 0.1 || pressedAt !== null || jumping;
       if (busy) nextAct = Math.max(nextAct, t + 5);
+      if (!busy && !walk && !motion && !playing && t > nextTalk) {
+        const [least, most] = TALK_EVERY[activity];
+        nextTalk = t + least + Math.random() * (most - least);
+        options.say("idle");
+      }
       if (!busy && !walk && !motion && !playing && t > nextAct) {
         const [least, most] = ACT_EVERY[activity];
         nextAct = t + least + Math.random() * (most - least);
@@ -485,6 +526,15 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       }
       const b = (t - blinkStart) / 0.15; // a blink takes 0.15 s
       setExpression("blink", b >= 0 && b < 1 ? Math.sin(b * Math.PI) : 0);
+
+      // ── Speaking: the mouth opens fast and closes a little slower, like a real one ──
+      const moment = speech ? Math.floor((performance.now() / 1000 - speech.start) / speech.hop) : 0;
+      if (speech && moment >= speech.envelope.length) speech = null;
+      const loudness = speech ? (speech.envelope[moment] ?? 0) : 0;
+      mouth += (0.9 * loudness - mouth) * ease(dt, 0.9 * loudness > mouth ? 30 : 14);
+      setExpression("aa", mouth);
+      voiceFaceWeight += ((speech ? 1 : 0) - voiceFaceWeight) * ease(dt, 6);
+      if (voiceFace) setExpression(voiceFace, Math.max(expressions?.getValue(voiceFace) ?? 0, voiceFaceWeight));
 
       // ── An animation clip, blended over everything above (fading in and out over 0.4 s) ──
       if (playing) {

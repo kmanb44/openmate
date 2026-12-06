@@ -15,6 +15,26 @@ pub struct Settings {
     pub behavior: Behavior,
     /// Hide her while a full-screen app is in front (off: she stays over it).
     pub hide_for_fullscreen: bool,
+    pub voice: Voice,
+}
+
+/// How her voicelines play (tray → Voice).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Voice {
+    pub mute: bool,
+    /// In percent.
+    pub volume: u8,
+    /// Whether she stays silent between `quiet_from` and `quiet_to` ("HH:MM", may span midnight).
+    pub quiet_hours: bool,
+    pub quiet_from: String,
+    pub quiet_to: String,
+}
+
+impl Default for Voice {
+    fn default() -> Self {
+        Voice { mute: false, volume: 75, quiet_hours: false, quiet_from: "22:00".into(), quiet_to: "07:00".into() }
+    }
 }
 
 /// What the page needs to know about how she behaves; sent to it whenever it changes.
@@ -45,7 +65,7 @@ impl Default for Behavior {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { character: None, behavior: Behavior::default(), hide_for_fullscreen: false }
+        Settings { character: None, behavior: Behavior::default(), hide_for_fullscreen: false, voice: Voice::default() }
     }
 }
 
@@ -89,6 +109,7 @@ mod tests {
         assert!(old.behavior.gravity);
         assert!(old.behavior.activity == Activity::Normal);
         assert!(!old.hide_for_fullscreen);
+        assert!(!old.voice.mute && !old.voice.quiet_hours && old.voice.volume == 75);
     }
 
     #[test]
@@ -96,7 +117,10 @@ mod tests {
         let mut s = Settings::default();
         s.behavior.activity = Activity::Lively;
         s.hide_for_fullscreen = true;
+        s.voice.volume = 25;
+        s.voice.quiet_from = "23:30".into();
         let back: Settings = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
         assert!(back.behavior.activity == Activity::Lively && back.hide_for_fullscreen && back.behavior.walk);
+        assert!(back.voice.volume == 25 && back.voice.quiet_from == "23:30" && back.voice.quiet_to == "07:00");
     }
 }

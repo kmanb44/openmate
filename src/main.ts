@@ -74,7 +74,12 @@ controls.dampingFactor = 0.08; // lower = longer glide
 const life = bringToLife(vrm, camera, headY, {
   walkBy: (dx) => invoke<boolean>("walk_by", { dx }),
   onLanded: () => perch.landed(),
+  say: (trigger) => invoke("voice_trigger", { trigger }),
 });
+// Rust plays her voicelines and tells us how loud each moment is, for her mouth.
+listen<{ envelope: number[]; hop: number; expression: string | null }>("speaking", ({ payload }) =>
+  life.speak(payload.envelope, payload.hop, payload.expression),
+).then(() => invoke("voice_trigger", { trigger: "start" }));
 // Sitting on, falling onto and climbing other windows.
 const perch = createPerch(life);
 setTimeout(() => perch.landed(), 1000); // sit back down (or fall) where she was left last time

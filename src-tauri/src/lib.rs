@@ -1,6 +1,7 @@
 mod characters;
 mod ledges;
 mod settings;
+mod voice;
 #[cfg(target_os = "linux")]
 mod x11;
 
@@ -146,6 +147,23 @@ fn change_behavior(app: &AppHandle, change: impl FnOnce(&mut settings::Settings)
     refresh_menu(app);
 }
 
+/// Something happened that she might say something about. She stays silent while hidden.
+#[tauri::command]
+fn voice_trigger(app: AppHandle, window: WebviewWindow, trigger: String) {
+    if window.is_visible().unwrap_or(false) {
+        voice::say(&app, &trigger);
+    }
+}
+
+/// Save a change to the tray's Voice choices; a clip playing right now follows it.
+fn change_voice(app: &AppHandle, change: impl FnOnce(&mut settings::Voice)) {
+    match settings::update(app, |s| change(&mut s.voice)) {
+        Ok(saved) => voice::apply(&saved.voice),
+        Err(e) => show_error(app, "Could not save this setting", &e),
+    }
+    refresh_menu(app);
+}
+
 /// Put her at the bottom centre of monitor `index` (tray → Move to).
 fn move_to_monitor(app: &AppHandle, index: usize) {
     let Some(window) = app.get_webview_window("main") else { return };
@@ -185,6 +203,7 @@ fn watch_fullscreen(app: AppHandle) {
         if full && !HIDDEN_FOR_FULLSCREEN.load(Ordering::SeqCst) {
             if window.is_visible().unwrap_or(false) {
                 HIDDEN_FOR_FULLSCREEN.store(true, Ordering::SeqCst);
+                voice::stop();
                 let _ = window.hide();
             }
         } else if !full && HIDDEN_FOR_FULLSCREEN.swap(false, Ordering::SeqCst) {
@@ -259,6 +278,21 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         saved.hide_for_fullscreen,
         None::<&str>,
     )?)?;
+    let v = &saved.voice;
+    let voice_menu = Submenu::with_id(app, "voice", "Voice", true)?;
+    if !voice::has_lines(app, &current) {
+        voice_menu.append(&MenuItem::with_id(app, "no_voicelines", "This character has no voicelines", false, None::<&str>)?)?;
+        voice_menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    voice_menu.append(&CheckMenuItem::with_id(app, "mute", "Mute", true, v.mute, None::<&str>)?)?;
+    voice_menu.append(&PredefinedMenuItem::separator(app)?)?;
+    for percent in [25, 50, 75, 100] {
+        let id = format!("volume:{percent}");
+        voice_menu.append(&CheckMenuItem::with_id(app, id, format!("{percent}%"), true, v.volume == percent, None::<&str>)?)?;
+    }
+    voice_menu.append(&PredefinedMenuItem::separator(app)?)?;
+    let quiet = format!("Quiet hours ({}–{})", v.quiet_from, v.quiet_to);
+    voice_menu.append(&CheckMenuItem::with_id(app, "quiet_hours", quiet, true, v.quiet_hours, None::<&str>)?)?;
     let monitor_menu = Submenu::with_id(app, "monitors", "Move to", true)?;
     let monitors = app.get_webview_window("main").and_then(|w| w.available_monitors().ok()).unwrap_or_default();
     for (i, m) in monitors.iter().enumerate() {
@@ -273,6 +307,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &MenuItem::with_id(app, "toggle", "Show / hide", true, None::<&str>)?,
             &character_menu,
             &behavior_menu,
+            &voice_menu,
             &monitor_menu,
             &CheckMenuItem::with_id(app, "at_login", "Start at login", true, at_login, None::<&str>)?,
             &PredefinedMenuItem::separator(app)?,
@@ -293,6 +328,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             if let Some(window) = app.get_webview_window("main") {
                 HIDDEN_FOR_FULLSCREEN.store(false, Ordering::SeqCst); // your choice wins
                 if window.is_visible().unwrap_or(false) {
+                    voice::stop();
                     let _ = window.hide();
                 } else {
                     let _ = window.show();
@@ -314,6 +350,8 @@ fn on_menu(app: &AppHandle, id: &str) {
         "activity:normal" => change_behavior(app, |s| s.behavior.activity = settings::Activity::Normal),
         "activity:lively" => change_behavior(app, |s| s.behavior.activity = settings::Activity::Lively),
         "hide_for_fullscreen" => change_behavior(app, |s| s.hide_for_fullscreen = !s.hide_for_fullscreen),
+        "mute" => change_voice(app, |v| v.mute = !v.mute),
+        "quiet_hours" => change_voice(app, |v| v.quiet_hours = !v.quiet_hours),
         "import" => pick_and_import(app),
         "remove" => confirm_remove(app),
         "open_folder" => {
@@ -328,6 +366,8 @@ fn on_menu(app: &AppHandle, id: &str) {
                 switch_to(app, character);
             } else if let Some(index) = other.strip_prefix("monitor:").and_then(|i| i.parse().ok()) {
                 move_to_monitor(app, index);
+            } else if let Some(percent) = other.strip_prefix("volume:").and_then(|p| p.parse().ok()) {
+                change_voice(app, |v| v.volume = percent);
             }
         }
     }
@@ -335,6 +375,7 @@ fn on_menu(app: &AppHandle, id: &str) {
 
 /// Show another character: save the choice and reload the page, which then loads her.
 fn switch_to(app: &AppHandle, id: &str) {
+    voice::stop();
     if let Err(e) = characters::select(app, id) {
         show_error(app, "Could not switch character", &e);
     }
@@ -410,7 +451,10 @@ fn import(app: &AppHandle, path: PathBuf) {
             Err(e) => return show_error(&app, failed, &e),
         };
         match characters::inspect(&staged.model()) {
-            Ok(info) => ask_to_import(&app, root, staged, info),
+            Ok(mut info) => {
+                info.warnings.extend(voice::check(&staged.voicelines()));
+                ask_to_import(&app, root, staged, info)
+            }
             Err(e) => {
                 characters::discard(staged);
                 show_error(&app, failed, &e);
@@ -482,7 +526,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, character_animations, character_animation, behavior, walk_by, surroundings, move_to, follow, unfollow])
+        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, character_animations, character_animation, behavior, voice_trigger, walk_by, surroundings, move_to, follow, unfollow])
         // Drop a .vrm file or a .zip character pack onto her to import it.
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {

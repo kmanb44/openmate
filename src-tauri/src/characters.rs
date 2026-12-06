@@ -116,6 +116,11 @@ pub fn animation_path(app: &AppHandle, id: &str, name: &str) -> Option<PathBuf> 
     path.is_file().then_some(path)
 }
 
+/// Where a character's voicelines would be; `None` for the built-in one.
+pub fn voicelines_dir(app: &AppHandle, id: &str) -> Option<PathBuf> {
+    Some(model_path(app, id)?.parent()?.join("voicelines"))
+}
+
 /// The chosen character, or the built-in one if none was chosen or it was deleted.
 pub fn selected(app: &AppHandle) -> String {
     match settings::load(app).character {
@@ -141,6 +146,10 @@ pub struct Staged {
 impl Staged {
     pub fn model(&self) -> PathBuf {
         self.dir.join("model.vrm")
+    }
+
+    pub fn voicelines(&self) -> PathBuf {
+        self.dir.join("voicelines")
     }
 }
 
@@ -171,7 +180,7 @@ pub fn stage(root: &Path, source: &Path) -> Result<Staged, String> {
 }
 
 /// Unpack a character pack: a zip with one `.vrm` and optionally `character.toml`
-/// (and later voicelines), either at the top or inside one folder.
+/// (and voicelines, animations...), either at the top or inside one folder.
 /// Returns the name from its `character.toml`, if any.
 fn unpack(zip_path: &Path, dir: &Path) -> Result<Option<String>, String> {
     let not_a_pack = |why: &str| format!("This is not a character pack: {why}");
