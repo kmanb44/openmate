@@ -1,0 +1,19 @@
+name: An idea
+description: Something new she could do, or something that could work better
+labels: [idea]
+body:
+  - type: markdown
+    attributes:
+      value: OpenMate stays offline, has no AI or chat, and shows VRM models only. [CONTRIBUTING.md](https://github.com/kmanb44/openmate/blob/main/CONTRIBUTING.md) says why.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: What you would see or do, and what it would be good for.
+    validations:
+      required: true
+  - type: textarea
+    id: help
+    attributes:
+      label: Anything else?
+      description: Other apps that do this well, or whether you would like to build it yourself.

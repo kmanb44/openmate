@@ -156,6 +156,12 @@ VRM 0.x: you confirmed a VRM 0.x model works on your machine. Which of the behav
 - Branding: MIT for OpenMate, credit Riko, avoid any "Desktop Mate" trademarks or assets in names and art.
 - Mobile (iOS / Android) out of scope.
 
+*Status:* built. **Format:** `docs/character-pack.md` is now the one description of a pack (layout, limits, what is refused and what only warns), and the VRoid guide links to it. **Contributing:** `CONTRIBUTING.md`. **Issue templates:** a bug, a character or pack that does not work, and an idea. **Tests:** 7 more, 34 in all: a complete pack as the format describes it, a pack without a usable name, too many files, a pack that unpacks past 500 MB (a zip bomb, which adds about 15 s to the test run), colliding paths, and cut-off and damaged models. They found no bugs. Each limit in the format was read from the code.
+
+**Branding:** LICENSE carries both copyright notices and the README credits Riko, pixiv's sample, three.js and three-vrm. Nothing from Desktop Mate is in the app: its name appears only in text saying what OpenMate is like and what does not belong here. **Not done: OpenMate still uses Tauri's default logo as its app and tray icon.** It needs its own before a public release.
+
+Not verified: the issue forms as a person sees them, a pack made by someone else following the format, and a real `.vrma` or voice recording. The repository is still private.
+
 ## Order of work
 
 ```

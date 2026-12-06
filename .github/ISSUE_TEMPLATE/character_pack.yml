@@ -1,0 +1,49 @@
+name: A character or pack does not work
+description: A .vrm or .zip will not import, looks wrong, or its clips or voicelines do not play
+labels: [character pack]
+body:
+  - type: markdown
+    attributes:
+      value: The [pack format](https://github.com/kmanb44/openmate/blob/main/docs/character-pack.md) lists what a pack can hold and its limits. Please do not attach a model or voices you may not share; a description is fine.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What are you importing?
+      options:
+        - A single .vrm file
+        - A .zip character pack
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Any message the importer showed, in its exact words, including "Good to know". What looks or sounds wrong?
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Where is the model from?
+      placeholder: VRoid Studio 2.x export, VRoid Hub, BOOTH, UniVRM...
+  - type: dropdown
+    id: vrm
+    attributes:
+      label: VRM version, if the importer showed it
+      options:
+        - "Not sure"
+        - "1.0"
+        - "0.x"
+  - type: textarea
+    id: layout
+    attributes:
+      label: What is in the pack?
+      description: The list of files, and your character.toml and voicelines.toml if you have them.
+      render: text
+  - type: input
+    id: setup
+    attributes:
+      label: System and OpenMate version
+      placeholder: Windows 11, OpenMate 0.1.0
+    validations:
+      required: true

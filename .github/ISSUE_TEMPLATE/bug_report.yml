@@ -1,0 +1,54 @@
+name: Something is wrong
+description: She does something she should not, or the app does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. A screenshot or video helps a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can someone make it happen again?
+      placeholder: |
+        1. Drop her on a window
+        2. Close that window
+        3. ...
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Linux (X11)
+        - Linux (Wayland)
+    validations:
+      required: true
+  - type: input
+    id: system-version
+    attributes:
+      label: System version and, on Linux, the desktop
+      placeholder: Windows 11 24H2, macOS 15.2, Ubuntu 24.04 GNOME...
+  - type: input
+    id: version
+    attributes:
+      label: OpenMate version
+      description: From the installer's file name, or the commit if you run it from source.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: character
+    attributes:
+      label: Which character?
+      description: The built-in one, or where yours came from. Please do not attach a model you may not share.
+  - type: textarea
+    id: screens
+    attributes:
+      label: Anything else about your setup?
+      description: More than one screen, display scaling, full-screen apps...

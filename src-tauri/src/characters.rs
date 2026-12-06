@@ -613,6 +613,83 @@ mod tests {
         assert_eq!(fs::read_dir(&root).unwrap().count(), 0, "staging folders must be removed");
     }
 
+    /// Every part of `docs/character-pack.md` at once: no wrapping folder, a model with any name.
+    #[test]
+    fn imports_a_complete_pack_as_the_format_describes_it() {
+        let root = temp_root("complete");
+        let model = sample_vrm();
+        let manifest = b"[[line]]\nfile = \"hello.ogg\"\ntrigger = \"start\"\nexpression = \"happy\"\n\n[[line]]\nfile = \"purr.WAV\"\ntrigger = \"pet\"\n";
+        let pack = zip(
+            "complete",
+            &[
+                ("models/Hana Final.VRM", &model),
+                ("character.toml", b"name = \"Hana\"\nnot_read_yet = 1\n"),
+                ("animations/wave.vrma", b"a clip, not a second model"),
+                ("voicelines/voicelines.toml", manifest),
+                ("voicelines/hello.ogg", b"audio"),
+                ("voicelines/purr.WAV", b"audio"),
+                ("LICENSE.txt", b"anything else that belongs to her"),
+                (".DS_Store", b"mac junk"),
+            ],
+        );
+        let staged = stage(&root, &pack).unwrap();
+        assert_eq!(staged.pack_name.as_deref(), Some("Hana"));
+        assert_eq!(inspect(&staged.model()).unwrap().version, "1.0");
+        assert!(crate::voice::check(&staged.voicelines()).is_empty());
+
+        let dir = root.join(commit(&root, staged, "Hana").unwrap());
+        assert!(dir.join("model.vrm").is_file());
+        assert!(!dir.join("models/Hana Final.VRM").exists());
+        assert!(dir.join("animations/wave.vrma").is_file() && dir.join("LICENSE.txt").is_file());
+        assert!(!dir.join(".DS_Store").exists());
+        // Her file is kept as written, so a later version can read more from it.
+        assert!(fs::read_to_string(dir.join("character.toml")).unwrap().contains("not_read_yet"));
+    }
+
+    #[test]
+    fn a_pack_without_a_usable_name_is_named_on_import() {
+        for (test, toml) in [("no-name", "title = \"Hana\"\n"), ("damaged", "name = \"Hana\n")] {
+            let root = temp_root(test);
+            let pack = zip(test, &[("hana.vrm", &sample_vrm()), ("character.toml", toml.as_bytes())]);
+            let staged = stage(&root, &pack).unwrap();
+            assert_eq!(staged.pack_name, None);
+            let id = commit(&root, staged, "From The Model").unwrap();
+            let written = fs::read_to_string(root.join(id).join("character.toml")).unwrap();
+            assert_eq!(written, "name = \"From The Model\"\n");
+        }
+    }
+
+    #[test]
+    fn rejects_packs_over_the_limits() {
+        let root = temp_root("limits");
+        let names: Vec<String> = (0..=MAX_PACK_FILES).map(|i| format!("{i}.txt")).collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|name| (name.as_str(), &b""[..])).collect();
+        assert!(stage(&root, &zip("too-many", &files)).err().unwrap().contains("too many files"));
+
+        // Zeros pack down to almost nothing, like a zip bomb would.
+        let huge = vec![0u8; MAX_PACK_BYTES as usize + 1];
+        let err = stage(&root, &zip("too-big", &[("huge.bin", &huge)])).err().unwrap();
+        assert!(err.contains("more than 500 MB"), "{err}");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0, "staging folders must be removed");
+    }
+
+    #[test]
+    fn a_pack_whose_paths_collide_fails_and_cleans_up() {
+        let root = temp_root("collide");
+        let pack = zip("collide", &[("x", b"a file"), ("x/y.vrm", b"needs x to be a folder")]);
+        assert!(stage(&root, &pack).is_err());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn rejects_cut_off_and_damaged_models() {
+        let whole = fs::read(glb("whole", r#"{"asset":{"version":"2.0"}}"#)).unwrap();
+        let path = std::env::temp_dir().join("openmate-test-cut.vrm");
+        fs::write(&path, &whole[..whole.len() - 4]).unwrap();
+        assert_eq!(inspect(&path).err().unwrap(), "The file is cut off or damaged.");
+        assert_eq!(inspect(&glb("garbled", "{ not json")).err().unwrap(), "The model's data is damaged.");
+    }
+
     #[test]
     fn only_plain_vrma_file_names_are_clips() {
         assert!(is_clip_name("wave.vrma"));

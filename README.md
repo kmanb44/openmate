@@ -2,7 +2,7 @@
 
 An open-source desktop companion: a 3D character that lives on your desktop, on macOS, Windows and Linux, and loads your own VRM models.
 
-**Status:** early (milestone 6). She floats over your desktop in a transparent, always-on-top window; clicks on empty space go to the apps underneath. See [ROADMAP.md](ROADMAP.md).
+**Status:** early (milestone 7). She floats over your desktop in a transparent, always-on-top window; clicks on empty space go to the apps underneath. See [ROADMAP.md](ROADMAP.md).
 
 ## Using her
 
@@ -19,7 +19,7 @@ She remembers where you left her and how big she was.
 
 Drop a `.vrm` file or a `.zip` character pack onto her, or use the tray icon → **Character** → **Import a .vrm or pack…**. OpenMate checks the model, shows its name and the usage terms its author set, and switches to it when you click **Import**. Switch between characters, or remove one, from the same **Character** menu. OpenMate shows VRM models only.
 
-VRoid Studio makes free characters that work as they are: see [docs/vroid.md](docs/vroid.md).
+VRoid Studio makes free characters that work as they are: see [docs/vroid.md](docs/vroid.md). To give a character a name, animation clips and voicelines, and share her as one file, see the [character pack format](docs/character-pack.md).
 
 ## Install
 
@@ -61,7 +61,7 @@ npm run tauri dev
 
 "Start at login" in a `tauri dev` run registers the development build; turn it off again before switching to an installed copy.
 
-Rust unit tests (model checks): `cargo test --lib` in `src-tauri`.
+Rust unit tests (model and pack checks, voicelines, settings): `cargo test --lib` in `src-tauri`. To help out, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Making a release
 
