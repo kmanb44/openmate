@@ -85,6 +85,11 @@ Verified by you: importing a character downloaded from VRoid Hub (VRM 1.0) worke
 - Walking along the bottom of the screen, sitting on window edges. Knowing where other windows are is per-OS work: best effort, likely impossible on Wayland.
 - Behavior settings: how active she is, which monitor, hide or pause when a full-screen app is in front.
 
+*Status:* first slice built (`src/life.ts`), all procedural, so it works on any VRM without animation files. She breathes, sways a little and blinks every 2 to 6 seconds (sometimes twice). Her head and eyes follow the cursor anywhere on the screen (Rust now reports the cursor outside her window too); after 6 seconds without cursor movement she glances around and back at you. A click makes her smile with a little hop; carrying her makes her swing like a pendulum against the direction you move her, with legs dangling, arms lifted and a surprised face; she bobs when set down. Without a cursor (Wayland) she glances around instead of following it.
+How "carried" is detected: the window moving, not the mouse button (the OS drag swallows the release on Windows). So holding her still in mid-air for 0.3 s counts as setting her down, and she swings again once you move.
+Verified here on Windows: looking left / right / up, the click smile, the swing while carried. Not verified: macOS (the panel drag must report window moves), Linux, VRM 0.x models (bone directions are flipped for them in code, untested).
+Still to do: petting, random idle motions and `.vrma` clips, walking along the screen bottom, sitting on window edges, behavior settings.
+
 ### 5. Voicelines (later)
 
 - A `voicelines/` folder in the character pack plus a manifest mapping **triggers** (app start greeting, click, pet, drag, idle, time of day) to clips, each with an optional expression.

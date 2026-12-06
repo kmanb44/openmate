@@ -2,7 +2,7 @@
 
 An open-source desktop companion: a 3D character that lives on your desktop, on macOS, Windows and Linux, and loads your own VRM models.
 
-**Status:** early (milestone 2). She floats over your desktop in a transparent, always-on-top window; clicks on empty space go to the apps underneath. See [ROADMAP.md](ROADMAP.md).
+**Status:** early (milestone 4). She floats over your desktop in a transparent, always-on-top window; clicks on empty space go to the apps underneath. See [ROADMAP.md](ROADMAP.md).
 
 ## Using her
 
@@ -10,6 +10,8 @@ An open-source desktop companion: a 3D character that lives on your desktop, on 
 - **Right-drag** to turn her.
 - **Scroll** over her to make her bigger or smaller. Her feet stay where they are.
 - The **tray icon** (menu bar on macOS) has Show / hide, Character, Start at login, and Quit.
+
+- **Click** her and she smiles; carry her and she swings. She watches your cursor, breathes and blinks.
 
 She remembers where you left her and how big she was.
 

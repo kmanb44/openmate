@@ -13,19 +13,17 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
 
-/// Where the cursor is inside the window, in CSS pixels, or `None` when it is outside.
+/// Where the cursor is relative to the window's top-left corner, in CSS pixels,
+/// anywhere on the screen (outside the window too, so she can look at it).
 /// The page needs this from Rust because a click-through window gets no mouse events.
 /// An error means the cursor cannot be read at all (Wayland does not allow it),
 /// so the page keeps her clickable instead of guessing.
 #[tauri::command]
-fn cursor_in_window(window: WebviewWindow) -> Result<Option<(f64, f64)>, String> {
+fn cursor_position(window: WebviewWindow) -> Result<(f64, f64), String> {
     let cursor = window.cursor_position().map_err(|e| e.to_string())?;
     let origin = window.inner_position().map_err(|e| e.to_string())?;
-    let size = window.inner_size().map_err(|e| e.to_string())?;
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
-    let (x, y) = (cursor.x - origin.x as f64, cursor.y - origin.y as f64);
-    let inside = x >= 0.0 && y >= 0.0 && x < size.width as f64 && y < size.height as f64;
-    Ok(inside.then(|| (x / scale, y / scale)))
+    Ok(((cursor.x - origin.x as f64) / scale, (cursor.y - origin.y as f64) / scale))
 }
 
 /// Width / height of her window (360 x 560 at the default size).
@@ -288,7 +286,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![cursor_in_window, resize_by, character_model])
+        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model])
         // Drop a .vrm file or a .zip character pack onto her to import it.
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {

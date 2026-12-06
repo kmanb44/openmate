@@ -6,6 +6,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { bringToLife } from "./life";
 
 const appWindow = getCurrentWindow();
 
@@ -48,11 +49,6 @@ const vrm = await loadCharacter();
 VRMUtils.rotateVRM0(vrm); // older VRM 0.x models face away without this
 scene.add(vrm.scene);
 
-// Arms down. VRM 0.x models are mirrored on this axis, so the angle flips.
-const arm = vrm.meta.metaVersion === "0" ? -1.3 : 1.3;
-vrm.humanoid.getNormalizedBoneNode("leftUpperArm")!.rotation.z = -arm;
-vrm.humanoid.getNormalizedBoneNode("rightUpperArm")!.rotation.z = arm;
-
 // ── Camera: framed by her head height, so short and tall models look the same.
 //    Drag her to move her around the desktop, right-drag to turn her, scroll to resize her.
 //    She keeps turning a little after you let go. ──
@@ -71,6 +67,10 @@ controls.enableZoom = false;
 controls.enableDamping = true;
 controls.dampingFactor = 0.08; // lower = longer glide
 
+// Breathing, blinking, looking at the cursor and reacting to clicks and being carried.
+const life = bringToLife(vrm, camera, headY);
+appWindow.onMoved(({ payload }) => life.windowMoved(payload.x / devicePixelRatio, payload.y / devicePixelRatio));
+
 // Left-drag picks up the whole window, so she moves across the desktop.
 // The press is kept from OrbitControls: on Windows the OS drag swallows the release,
 // so OrbitControls would think the button is still down and ignore the next right-drag.
@@ -79,6 +79,7 @@ renderer.domElement.addEventListener(
   (e) => {
     if (e.button !== 0) return;
     e.stopImmediatePropagation();
+    life.pressed();
     appWindow.startDragging();
   },
   { capture: true },
@@ -89,6 +90,7 @@ renderer.domElement.addEventListener(
   "wheel",
   (e) => {
     e.preventDefault();
+    life.resizing();
     invoke("resize_by", { factor: Math.exp(-e.deltaY * 0.001) });
   },
   { passive: false },
@@ -96,15 +98,15 @@ renderer.domElement.addEventListener(
 
 // ── Click-through: clicks on empty space go to the apps underneath.
 //    A click-through window gets no mouse events, so Rust reports where the cursor is,
-//    and we check whether she is drawn on that pixel. ──
-let cursor: [number, number] | null = null;
+//    and we check whether she is drawn on that pixel. She also looks at it. ──
+let cursor: [number, number] | null = null; // relative to the window, may be outside it
 let cursorMoved = false;
 let clickThrough = false;
 // Some systems (Linux on Wayland) never tell apps where the cursor is.
 // There we give up on click-through and keep her clickable everywhere in her window.
 const poll = setInterval(async () => {
   try {
-    cursor = await invoke<[number, number] | null>("cursor_in_window");
+    cursor = await invoke<[number, number]>("cursor_position");
     cursorMoved = true;
   } catch {
     clearInterval(poll);
@@ -118,7 +120,7 @@ const gl = renderer.getContext();
 const pixel = new Uint8Array(4);
 function updateClickThrough() {
   let onHer = false;
-  if (cursor) {
+  if (cursor && cursor[0] >= 0 && cursor[1] >= 0 && cursor[0] < innerWidth && cursor[1] < innerHeight) {
     // Must run right after render(): the drawing is only readable until the frame ends.
     const ratio = renderer.getPixelRatio();
     const x = Math.floor(cursor[0] * ratio);
@@ -135,7 +137,9 @@ function updateClickThrough() {
 // ── Every frame ──
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
-  vrm.update(clock.getDelta());
+  const dt = Math.min(clock.getDelta(), 0.1); // no jump after the window was hidden
+  life.update(dt, cursor);
+  vrm.update(dt);
   controls.update(); // runs the glide
   renderer.render(scene, camera);
   if (cursorMoved) {
