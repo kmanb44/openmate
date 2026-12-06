@@ -4,7 +4,7 @@
 //! and `character.toml` (`name = "..."`). The chosen one is saved in `<app data>/settings.toml`.
 
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -56,6 +56,8 @@ pub fn list(app: &AppHandle) -> Vec<Character> {
         .into_iter()
         .flatten()
         .flatten()
+        // Hidden folders are imports in progress (or left over from a crash).
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
         .filter(|entry| entry.path().join("model.vrm").is_file())
         .map(|entry| {
             let id = entry.file_name().to_string_lossy().into_owned();
@@ -102,26 +104,150 @@ pub fn select(app: &AppHandle, id: &str) -> Result<(), String> {
     fs::write(path, text).map_err(|e| e.to_string())
 }
 
-/// Copy a checked model into its own character folder. Returns the new character's id.
-pub fn add(app: &AppHandle, source: &Path, name: &str) -> Result<String, String> {
-    let root = folder(app)?;
+/// A character being imported: copied or unpacked into a hidden folder next to the real
+/// ones, holding `model.vrm`, until the user confirms ([`commit`]) or cancels ([`discard`]).
+pub struct Staged {
+    dir: PathBuf,
+    /// The name in the pack's `character.toml`, if it had one.
+    pub pack_name: Option<String>,
+}
+
+impl Staged {
+    pub fn model(&self) -> PathBuf {
+        self.dir.join("model.vrm")
+    }
+}
+
+/// Largest total size of a pack's unpacked files, and most files in one.
+const MAX_PACK_BYTES: u64 = 500 * 1024 * 1024;
+const MAX_PACK_FILES: usize = 2000;
+
+/// Stage a `.vrm` file or a `.zip` character pack for import.
+pub fn stage(root: &Path, source: &Path) -> Result<Staged, String> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = root.join(format!(".importing-{}-{n}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("Could not prepare the import: {e}"))?;
+    let is_zip = source.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    let result = if is_zip {
+        unpack(source, &dir)
+    } else {
+        fs::copy(source, dir.join("model.vrm")).map(|_| None).map_err(|e| format!("Could not copy the model: {e}"))
+    };
+    match result {
+        Ok(pack_name) => Ok(Staged { dir, pack_name }),
+        Err(e) => {
+            let _ = fs::remove_dir_all(&dir);
+            Err(e)
+        }
+    }
+}
+
+/// Unpack a character pack: a zip with one `.vrm` and optionally `character.toml`
+/// (and later voicelines), either at the top or inside one folder.
+/// Returns the name from its `character.toml`, if any.
+fn unpack(zip_path: &Path, dir: &Path) -> Result<Option<String>, String> {
+    let not_a_pack = |why: &str| format!("This is not a character pack: {why}");
+    let file = File::open(zip_path).map_err(|e| format!("Could not open the file: {e}"))?;
+    let mut zip = zip::ZipArchive::new(file).map_err(|_| not_a_pack("it is not a readable zip file."))?;
+    if zip.len() > MAX_PACK_FILES {
+        return Err(not_a_pack("it has too many files."));
+    }
+
+    // The files to unpack, with paths that cannot escape the folder. Mac zips carry junk.
+    let mut entries = Vec::new();
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i).map_err(|_| not_a_pack("it is damaged."))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let path = entry.enclosed_name().ok_or_else(|| not_a_pack("it contains unsafe file paths."))?;
+        let junk = path.starts_with("__MACOSX") || path.file_name().is_some_and(|n| n == ".DS_Store");
+        if !junk {
+            entries.push((i, path));
+        }
+    }
+    // Zipping a folder puts everything inside it: drop that folder.
+    let first = entries.first().and_then(|(_, p)| p.components().next()).map(|c| c.as_os_str().to_owned());
+    let wrapped = first.as_ref().is_some_and(|top| {
+        entries.iter().all(|(_, p)| p.components().count() > 1 && p.components().next().unwrap().as_os_str() == top)
+    });
+
+    let mut total = 0u64;
+    let mut models = Vec::new();
+    for (i, path) in &entries {
+        let path = if wrapped { path.iter().skip(1).collect::<PathBuf>() } else { path.clone() };
+        let mut entry = zip.by_index(*i).map_err(|_| not_a_pack("it is damaged."))?;
+        total += entry.size();
+        if total > MAX_PACK_BYTES {
+            return Err(not_a_pack(&format!("it unpacks to more than {} MB.", MAX_PACK_BYTES >> 20)));
+        }
+        let target = dir.join(&path);
+        fs::create_dir_all(target.parent().unwrap()).map_err(|e| e.to_string())?;
+        let mut out = File::create(&target).map_err(|e| e.to_string())?;
+        // Never trust the size the zip claims: stop at the limit whatever it says.
+        let written = std::io::copy(&mut (&mut entry).take(MAX_PACK_BYTES + 1), &mut out)
+            .map_err(|_| not_a_pack("it is damaged."))?;
+        if written > MAX_PACK_BYTES {
+            return Err(not_a_pack(&format!("it unpacks to more than {} MB.", MAX_PACK_BYTES >> 20)));
+        }
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("vrm")) {
+            models.push(target);
+        }
+    }
+
+    match models.as_slice() {
+        [] => return Err(not_a_pack("it has no .vrm model in it.")),
+        [model] => {
+            if *model != dir.join("model.vrm") {
+                fs::rename(model, dir.join("model.vrm")).map_err(|e| e.to_string())?;
+            }
+        }
+        _ => return Err(not_a_pack("it has more than one .vrm model in it.")),
+    }
+    Ok(fs::read_to_string(dir.join("character.toml"))
+        .ok()
+        .and_then(|text| toml::from_str::<Manifest>(&text).ok())
+        .map(|manifest| manifest.name))
+}
+
+/// Turn a staged import into a character named `name`. Returns the new character's id.
+pub fn commit(root: &Path, staged: Staged, name: &str) -> Result<String, String> {
     let base = slug(name);
     let id = (1..)
         .map(|n| if n == 1 { base.clone() } else { format!("{base}-{n}") })
         .find(|id| !root.join(id).exists())
         .unwrap();
-    let dir = root.join(&id);
-    let copy = || -> std::io::Result<()> {
-        fs::create_dir_all(&dir)?;
-        fs::copy(source, dir.join("model.vrm"))?;
-        let manifest = toml::to_string(&Manifest { name: name.into() }).map_err(std::io::Error::other)?;
-        fs::write(dir.join("character.toml"), manifest)
-    };
-    copy().map_err(|e| {
-        let _ = fs::remove_dir_all(&dir);
-        format!("Could not copy the model: {e}")
+    // A pack's own character.toml is kept as it is (it may hold more than the name).
+    if staged.pack_name.is_none() {
+        let manifest = toml::to_string(&Manifest { name: name.into() }).map_err(|e| e.to_string())?;
+        fs::write(staged.dir.join("character.toml"), manifest).map_err(|e| e.to_string())?;
+    }
+    fs::rename(&staged.dir, root.join(&id)).map_err(|e| {
+        discard(staged);
+        format!("Could not add the character: {e}")
     })?;
     Ok(id)
+}
+
+pub fn discard(staged: Staged) {
+    let _ = fs::remove_dir_all(staged.dir);
+}
+
+/// Move an imported character's folder to the Trash / Recycle Bin.
+pub fn remove(app: &AppHandle, id: &str) -> Result<(), String> {
+    let dir = model_path(app, id).and_then(|model| model.parent().map(Path::to_path_buf));
+    let dir = dir.ok_or("This character cannot be removed.")?;
+    #[allow(unused_mut)]
+    let mut trash = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        // Finder would ask for permission to be controlled; the file manager call does not.
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        trash.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    trash.delete(&dir).map_err(|e| format!("Could not move the character to the trash: {e}"))
 }
 
 /// A folder name from a character name: "Riko Chan!" -> "riko-chan".
@@ -358,6 +484,98 @@ mod tests {
         let path = std::env::temp_dir().join("openmate-test-text.vrm");
         fs::write(&path, "hello, this is not a model at all").unwrap();
         assert_eq!(inspect(&path).err().unwrap(), "This is not a VRM file.");
+    }
+
+    /// A fresh empty folder for one test.
+    fn temp_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("openmate-test-root-{name}"));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    /// A zip file with the given (path, contents) entries.
+    fn zip(name: &str, files: &[(&str, &[u8])]) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("openmate-test-{name}.zip"));
+        let mut writer = zip::ZipWriter::new(File::create(&path).unwrap());
+        for (file, bytes) in files {
+            writer.start_file(*file, zip::write::SimpleFileOptions::default()).unwrap();
+            std::io::Write::write_all(&mut writer, bytes).unwrap();
+        }
+        writer.finish().unwrap();
+        path
+    }
+
+    fn sample_vrm() -> Vec<u8> {
+        fs::read("../public/avatar.vrm").unwrap()
+    }
+
+    #[test]
+    fn imports_a_pack_zipped_as_a_folder() {
+        let root = temp_root("pack");
+        let model = sample_vrm();
+        let pack = zip(
+            "pack",
+            &[
+                ("Luka/luka.vrm", &model),
+                ("Luka/character.toml", b"name = \"Luka\"\n"),
+                ("Luka/voicelines/hello.ogg", b"not really audio"),
+                ("__MACOSX/Luka/._luka.vrm", b"mac junk"),
+            ],
+        );
+        let staged = stage(&root, &pack).unwrap();
+        assert_eq!(staged.pack_name.as_deref(), Some("Luka"));
+        assert_eq!(inspect(&staged.model()).unwrap().version, "1.0");
+
+        let id = commit(&root, staged, "Luka").unwrap();
+        assert_eq!(id, "luka");
+        let dir = root.join("luka");
+        assert_eq!(fs::read(dir.join("model.vrm")).unwrap().len(), model.len());
+        assert_eq!(fs::read_to_string(dir.join("character.toml")).unwrap(), "name = \"Luka\"\n");
+        assert!(dir.join("voicelines/hello.ogg").is_file());
+        assert!(!dir.join("__MACOSX").exists());
+        // Nothing left behind but the character.
+        let left: Vec<_> = fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, vec!["luka"]);
+    }
+
+    #[test]
+    fn imports_a_single_vrm_and_names_it() {
+        let root = temp_root("single");
+        let staged = stage(&root, Path::new("../public/avatar.vrm")).unwrap();
+        assert_eq!(staged.pack_name, None);
+        let id = commit(&root, staged, "My Mate").unwrap();
+        assert_eq!(id, "my-mate");
+        assert_eq!(fs::read_to_string(root.join("my-mate/character.toml")).unwrap(), "name = \"My Mate\"\n");
+        // A second one with the same name gets its own folder.
+        let again = commit(&root, stage(&root, Path::new("../public/avatar.vrm")).unwrap(), "My Mate").unwrap();
+        assert_eq!(again, "my-mate-2");
+    }
+
+    #[test]
+    fn cancelling_leaves_nothing_behind() {
+        let root = temp_root("cancel");
+        discard(stage(&root, Path::new("../public/avatar.vrm")).unwrap());
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn rejects_bad_packs_and_cleans_up() {
+        let root = temp_root("bad");
+        let model = sample_vrm();
+        let cases: [(&str, Vec<(&str, &[u8])>, &str); 3] = [
+            ("empty", vec![("readme.txt", b"hi")], "no .vrm model"),
+            ("two", vec![("a.vrm", &model), ("b.vrm", &model)], "more than one .vrm"),
+            ("escape", vec![("../evil.vrm", &model)], "unsafe file paths"),
+        ];
+        for (name, files, expected) in cases {
+            let err = stage(&root, &zip(name, &files)).err().unwrap();
+            assert!(err.contains(expected), "{name}: {err}");
+        }
+        let not_zip = std::env::temp_dir().join("openmate-test-notzip.zip");
+        fs::write(&not_zip, "plain text").unwrap();
+        assert!(stage(&root, &not_zip).err().unwrap().contains("not a readable zip"));
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 0, "staging folders must be removed");
     }
 
     #[test]

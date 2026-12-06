@@ -73,7 +73,14 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         character_menu.append(&CheckMenuItem::with_id(app, id, &c.name, true, c.id == current, None::<&str>)?)?;
     }
     character_menu.append(&PredefinedMenuItem::separator(app)?)?;
-    character_menu.append(&MenuItem::with_id(app, "import", "Import a .vrm…", true, None::<&str>)?)?;
+    character_menu.append(&MenuItem::with_id(app, "import", "Import a .vrm or pack…", true, None::<&str>)?)?;
+    let removable = current != characters::BUILT_IN;
+    let current_name = characters::list(app).into_iter().find(|c| c.id == current).map(|c| c.name);
+    let remove_label = match (&current_name, removable) {
+        (Some(name), true) => format!("Remove “{name}”…"),
+        _ => "Remove…".into(),
+    };
+    character_menu.append(&MenuItem::with_id(app, "remove", remove_label, removable, None::<&str>)?)?;
     character_menu.append(&MenuItem::with_id(app, "open_folder", "Open characters folder", true, None::<&str>)?)?;
 
     let at_login = app.autolaunch().is_enabled().unwrap_or(false);
@@ -116,6 +123,7 @@ fn on_menu(app: &AppHandle, id: &str) {
             refresh_menu(app); // shows the real state, even if the change failed
         }
         "import" => pick_and_import(app),
+        "remove" => confirm_remove(app),
         "open_folder" => {
             if let Ok(dir) = characters::folder(app) {
                 let _ = std::fs::create_dir_all(&dir);
@@ -134,7 +142,7 @@ fn on_menu(app: &AppHandle, id: &str) {
 /// Show another character: save the choice and reload the page, which then loads her.
 fn switch_to(app: &AppHandle, id: &str) {
     if let Err(e) = characters::select(app, id) {
-        show_error(app, &e);
+        show_error(app, "Could not switch character", &e);
     }
     refresh_menu(app);
     if let Some(window) = app.get_webview_window("main") {
@@ -142,20 +150,50 @@ fn switch_to(app: &AppHandle, id: &str) {
     }
 }
 
-fn show_error(app: &AppHandle, message: &str) {
+fn show_error(app: &AppHandle, title: &str, message: &str) {
     app.dialog()
         .message(message)
-        .title("Could not import this model")
+        .title(title)
         .kind(MessageDialogKind::Error)
         .show(|_| {});
+}
+
+/// Ask, then move the current character to the Trash / Recycle Bin and show the default one.
+fn confirm_remove(app: &AppHandle) {
+    let id = characters::selected(app);
+    let Some(character) = characters::list(app).into_iter().find(|c| c.id == id && c.id != characters::BUILT_IN)
+    else {
+        return;
+    };
+    let message = format!(
+        "Remove “{}” from OpenMate?\n\nHer folder moves to the Trash (Recycle Bin on Windows). \
+         The file you imported her from is not touched.",
+        character.name
+    );
+    let handle = app.clone();
+    app.dialog()
+        .message(message)
+        .title("Remove character")
+        .kind(MessageDialogKind::Warning)
+        .buttons(MessageDialogButtons::OkCancelCustom("Remove".into(), "Cancel".into()))
+        .show(move |remove| {
+            if !remove {
+                return;
+            }
+            let app = handle.clone();
+            let _ = handle.run_on_main_thread(move || match characters::remove(&app, &character.id) {
+                Ok(()) => switch_to(&app, characters::BUILT_IN),
+                Err(e) => show_error(&app, "Could not remove this character", &e),
+            });
+        });
 }
 
 fn pick_and_import(app: &AppHandle) {
     let handle = app.clone();
     app.dialog()
         .file()
-        .set_title("Choose a VRM model")
-        .add_filter("VRM model", &["vrm"])
+        .set_title("Choose a VRM model or character pack")
+        .add_filter("VRM model or character pack", &["vrm", "zip"])
         .pick_file(move |file| {
             if let Some(path) = file.and_then(|f| f.into_path().ok()) {
                 import(&handle, path);
@@ -163,13 +201,33 @@ fn pick_and_import(app: &AppHandle) {
         });
 }
 
-/// Check a model, show its usage terms, and add it as a character if the user agrees.
+/// Copy or unpack a model, show its usage terms, and add it as a character if the user agrees.
+/// Runs off the main thread: copying a large model would freeze her.
 fn import(app: &AppHandle, path: PathBuf) {
-    let info = match characters::inspect(&path) {
-        Ok(info) => info,
-        Err(e) => return show_error(app, &e),
-    };
-    let mut text = format!("{} (VRM {})\n\nUsage terms set by the model's author:\n", info.name, info.version);
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let failed = "Could not import this model";
+        let root = match characters::folder(&app) {
+            Ok(root) => root,
+            Err(e) => return show_error(&app, failed, &e),
+        };
+        let staged = match characters::stage(&root, &path) {
+            Ok(staged) => staged,
+            Err(e) => return show_error(&app, failed, &e),
+        };
+        match characters::inspect(&staged.model()) {
+            Ok(info) => ask_to_import(&app, root, staged, info),
+            Err(e) => {
+                characters::discard(staged);
+                show_error(&app, failed, &e);
+            }
+        }
+    });
+}
+
+fn ask_to_import(app: &AppHandle, root: PathBuf, staged: characters::Staged, info: characters::VrmInfo) {
+    let name = staged.pack_name.clone().unwrap_or(info.name);
+    let mut text = format!("{name} (VRM {})\n\nUsage terms set by the model's author:\n", info.version);
     if info.license.is_empty() {
         text += "• none given\n";
     }
@@ -191,13 +249,13 @@ fn import(app: &AppHandle, path: PathBuf) {
         .buttons(MessageDialogButtons::OkCancelCustom("Import".into(), "Cancel".into()))
         .show(move |import| {
             if !import {
-                return;
+                return characters::discard(staged);
             }
             // Menus and windows are changed on the main thread.
             let app = handle.clone();
-            let _ = handle.run_on_main_thread(move || match characters::add(&app, &path, &info.name) {
+            let _ = handle.run_on_main_thread(move || match characters::commit(&root, staged, &name) {
                 Ok(id) => switch_to(&app, &id),
-                Err(e) => show_error(&app, &e),
+                Err(e) => show_error(&app, "Could not import this model", &e),
             });
         });
 }
@@ -231,13 +289,19 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![cursor_in_window, resize_by, character_model])
-        // Drop a .vrm file onto her to import it.
+        // Drop a .vrm file or a .zip character pack onto her to import it.
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-                let is_vrm = |p: &&PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vrm"));
-                match paths.iter().find(is_vrm) {
+                let importable = |p: &&PathBuf| {
+                    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("vrm") || e.eq_ignore_ascii_case("zip"))
+                };
+                match paths.iter().find(importable) {
                     Some(path) => import(window.app_handle(), path.clone()),
-                    None => show_error(window.app_handle(), "Drop a .vrm file onto her to import it."),
+                    None => show_error(
+                        window.app_handle(),
+                        "Could not import this file",
+                        "Drop a .vrm model or a .zip character pack onto her to import it.",
+                    ),
                 }
             }
         })

@@ -15,7 +15,7 @@ She remembers where you left her and how big she was.
 
 ## Your own characters
 
-Drop a `.vrm` file onto her, or use the tray icon → **Character** → **Import a .vrm…**. OpenMate checks the model, shows its name and the usage terms its author set, and switches to it when you click **Import**. Switch between characters from the same **Character** menu.
+Drop a `.vrm` file or a `.zip` character pack onto her, or use the tray icon → **Character** → **Import a .vrm or pack…**. OpenMate checks the model, shows its name and the usage terms its author set, and switches to it when you click **Import**. Switch between characters, or remove one, from the same **Character** menu. OpenMate shows VRM models only.
 
 VRoid Studio makes free characters that work as they are: see [docs/vroid.md](docs/vroid.md).
 

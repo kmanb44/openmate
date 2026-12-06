@@ -24,6 +24,8 @@ tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
 toml = "1"
+trash = "5.4.0"
+zip = "9.9.0"
 
 # See https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

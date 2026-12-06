@@ -14,5 +14,15 @@
 
 - OpenMate needs the standard humanoid bones (hips, spine, head, upper arms). Every VRoid export has them.
 - If the importer says she has no **blink** or **mouth-open** expression, she still works; she just will not blink or move her mouth with voicelines later.
-- Imported characters live in their own folders. Tray → **Character** → **Open characters folder** shows them. To remove one, quit OpenMate and delete its folder. Each folder has a `character.toml` where you can change the name shown in the menu.
+- Imported characters live in their own folders. Tray → **Character** → **Open characters folder** shows them. Each folder has a `character.toml` where you can change the name shown in the menu. To remove the current character, use Tray → **Character** → **Remove**; her folder goes to the Trash / Recycle Bin.
 - Models from elsewhere (BOOTH, VRoid Hub and others) work the same way, but check their usage terms: many forbid redistribution or commercial use.
+
+## Sharing a character as a pack
+
+A character pack is a `.zip` holding:
+
+- exactly one `.vrm` model (any file name),
+- optionally `character.toml` with the name to show, e.g. `name = "Luka"`,
+- anything else that belongs to her (voicelines will go here later).
+
+The files can be at the top of the zip or inside one folder, so zipping a character's folder works. Drop the zip onto her, or import it from the tray menu, like a `.vrm`. Only share packs whose model allows redistribution.
