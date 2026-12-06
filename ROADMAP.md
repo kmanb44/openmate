@@ -142,7 +142,11 @@ Not verified: the tray's Voice menu by hand, macOS, Linux audio (CI only compile
 
 *Status:* built. Verified here on Windows, on the dev build, by calling the tray's own handler for each item (a test hook, since removed): frames per second 30 / 60 / 60 on a 60 Hz screen at Battery saver / Balanced / Smoothest; the whole process tree used about 17 / 27 / 25% of one core, so Smoothest only differs on a faster screen; every size landed on the exact height with her feet on the floor, up and down; Edit quiet times opens the file in Notepad; a bad time and a broken file each show one dialog; the damaged copy is kept; a broken file survives a restart untouched with no welcome window; the welcome window opens once, reopens from Help, and closing it leaves her running.
 
-Not verified: clicking the items in the real tray menu, the ticks and the menu following hand edits, how Balanced and Battery saver feel when she follows a moving window, macOS (the Help window taking focus while she has no Dock icon, TextEdit opening the file), Linux (CI only compiles it), and screens above 60 Hz.
+Verified by you: tested by hand on the Mac, and it works.
+
+Quitting on Windows: Quit removes the tray icon (Explorer's icon count measured 30, 31 while running, 30 after, twice). Only ending the process by force leaves a dead icon until the mouse passes over it (31 after a kill), and no app can prevent that, since it gets no chance to clean up. `tauri dev` does this on every rebuild, so dead icons pile up during development, not for people who use Quit. A crash or an installer closing her could leave one.
+
+Not verified: clicking the items in the real tray menu on Windows, the ticks and the menu following hand edits on Windows, how Balanced and Battery saver feel when she follows a moving window, Linux (CI only compiles it), and screens above 60 Hz.
 
 VRM 0.x: you confirmed a VRM 0.x model works on your machine. Which of the behaviors listed as unverified for VRM 0.x above you looked at was not recorded.
 
