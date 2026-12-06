@@ -51,6 +51,16 @@ async function loadCharacter(): Promise<VRM> {
 const vrm = await loadCharacter();
 VRMUtils.rotateVRM0(vrm); // older VRM 0.x models face away without this
 scene.add(vrm.scene);
+// Draw both sides of every surface, so the inside of clothing shows when she is seen from below.
+// Outlines stay as they are: they only work by drawing the back side.
+vrm.scene.traverse((object) => {
+  if (!(object instanceof THREE.Mesh)) return;
+  for (const material of [object.material].flat() as (THREE.Material & { isOutline?: boolean })[]) {
+    if (material.isOutline) continue;
+    material.side = THREE.DoubleSide;
+    material.needsUpdate = true;
+  }
+});
 
 // ── Camera: framed by her head height, so short and tall models look the same.
 //    Drag her to move her around the desktop, right-drag to turn her, scroll to resize her.
@@ -115,6 +125,12 @@ async function loadClips(): Promise<THREE.AnimationClip[]> {
 }
 loadClips().then(life.setClips);
 appWindow.onMoved(({ payload }) => life.windowMoved(payload.x / devicePixelRatio, payload.y / devicePixelRatio));
+
+// While she is pressed or carried, ask Rust about the mouse button: the OS drag hides the
+// release from the page, and only the release should set her down.
+setInterval(async () => {
+  if (life.watchingButton()) life.button(await invoke<boolean | null>("primary_button_down").catch(() => null));
+}, 50);
 
 // Left-drag picks up the whole window, so she moves across the desktop.
 // The press is kept from OrbitControls: on Windows the OS drag swallows the release,
@@ -186,6 +202,7 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.1); // no jump after the window was hidden
   life.update(dt, cursor);
   vrm.update(dt);
+  controls.enabled = !life.isSitting(); // no turning her while she sits on a window
   controls.update(); // runs the glide
   renderer.render(scene, camera);
   if (cursorMoved) {

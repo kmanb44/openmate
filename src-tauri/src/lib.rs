@@ -87,35 +87,62 @@ static FOLLOWER: AtomicU64 = AtomicU64::new(0);
 const FOLLOW_EVERY: std::time::Duration =
     std::time::Duration::from_millis(if cfg!(target_os = "macos") { 4 } else { 8 });
 
+/// How often she checks that no other window has come in front of the edge under her
+/// (this lists every window, so it runs far less often than following).
+const COVER_CHECK_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+/// How long the edge must stay covered before she falls: Alt-Tab's overlay and the like pass quickly.
+const COVERED_FOR: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// While she sits on window `id`, keep her window at `(dx, dy)` from that window's top-left
 /// corner, checking every few milliseconds so she moves smoothly with it. When the window closes,
-/// is minimized, or would push her above `ceiling` (maximized), sends "perch-lost" and stops.
+/// is minimized, would push her above `ceiling` (maximized), or another window covers the edge
+/// under her, sends "perch-lost" and stops.
 #[tauri::command]
 fn follow(window: WebviewWindow, id: u64, dx: i32, dy: i32, ceiling: i32) -> tauri::Result<()> {
     let scale = window.scale_factor()?;
+    let half_width = window.outer_size()?.width as i32 / 2;
     let me = FOLLOWER.fetch_add(1, Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         let mut last = None;
+        let mut last_check = std::time::Instant::now();
+        let mut covered_since = None;
         while FOLLOWER.load(Ordering::SeqCst) == me {
-            match ledges::rect(id, scale) {
+            let lost = match ledges::rect(id, scale) {
                 Some(r) if r.top + dy >= ceiling => {
                     let pos = (r.left + dx, r.top + dy);
                     if last != Some(pos) {
                         last = Some(pos);
                         let _ = window.set_position(PhysicalPosition::new(pos.0, pos.1));
                     }
-                }
-                _ => {
-                    if FOLLOWER.load(Ordering::SeqCst) == me {
-                        let _ = window.emit("perch-lost", ());
+                    if last_check.elapsed() >= COVER_CHECK_EVERY {
+                        last_check = std::time::Instant::now();
+                        if ledges::edge_visible_at(&window, id, pos.0 + half_width) {
+                            covered_since = None;
+                        } else {
+                            covered_since.get_or_insert(last_check);
+                        }
                     }
-                    break;
+                    covered_since.is_some_and(|since: std::time::Instant| since.elapsed() >= COVERED_FOR)
                 }
+                _ => true,
+            };
+            if lost {
+                if FOLLOWER.load(Ordering::SeqCst) == me {
+                    let _ = window.emit("perch-lost", ());
+                }
+                break;
             }
             std::thread::sleep(FOLLOW_EVERY);
         }
     });
     Ok(())
+}
+
+/// Whether the main mouse button is down. Async so it runs off the main thread, which an OS
+/// window drag keeps busy.
+#[tauri::command]
+async fn primary_button_down() -> Option<bool> {
+    ledges::primary_button_down()
 }
 
 /// She stopped sitting: stop following the window under her.
@@ -526,7 +553,7 @@ pub fn run() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, character_animations, character_animation, behavior, voice_trigger, walk_by, surroundings, move_to, follow, unfollow])
+        .invoke_handler(tauri::generate_handler![cursor_position, resize_by, character_model, character_animations, character_animation, behavior, voice_trigger, primary_button_down, walk_by, surroundings, move_to, follow, unfollow])
         // Drop a .vrm file or a .zip character pack onto her to import it.
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {

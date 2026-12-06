@@ -7,7 +7,7 @@
 use std::sync::OnceLock;
 
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, MapState, Window as XWindow};
+use x11rb::protocol::xproto::{AtomEnum, ConnectionExt, KeyButMask, MapState, Window as XWindow};
 use x11rb::rust_connection::RustConnection;
 
 use crate::ledges::Rect;
@@ -118,6 +118,13 @@ pub fn windows_front_to_back(own_pid: u32, own: Option<Rect>) -> Vec<(u64, Rect)
 /// Where window `id` is now, or `None` once it is closed, hidden or minimized.
 pub fn rect(id: u64) -> Option<Rect> {
     x11()?.rect(id as XWindow)
+}
+
+/// Whether the left mouse button is down (X11 reports this during a window manager drag too).
+pub fn left_button_down() -> Option<bool> {
+    let x = x11()?;
+    let pointer = x.conn.query_pointer(x.root).ok()?.reply().ok()?;
+    Some(u16::from(pointer.mask) & u16::from(KeyButMask::BUTTON1) != 0)
 }
 
 /// The window you are using, from the window manager's `_NET_ACTIVE_WINDOW`.

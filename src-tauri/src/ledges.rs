@@ -80,6 +80,48 @@ pub fn visible_edges(windows: &[Window]) -> Vec<Ledge> {
     ledges
 }
 
+/// Whether the top edge of window `id` can be seen at `x`, the place she sits.
+pub fn edge_visible_at(own: &WebviewWindow, id: u64, x: i32) -> bool {
+    has_edge_at(&visible_edges(&others_front_to_back(own)), id, x)
+}
+
+fn has_edge_at(ledges: &[Ledge], id: u64, x: i32) -> bool {
+    ledges.iter().any(|l| l.id == id && l.left <= x && x <= l.right)
+}
+
+/// Whether the main mouse button is down, anywhere on the screen. `None` if this system cannot
+/// tell (Wayland). The primary button, so it stays right when left and right are swapped.
+#[cfg(windows)]
+pub fn primary_button_down() -> Option<bool> {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
+    unsafe {
+        let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        Some(GetAsyncKeyState(button as i32) as u16 & 0x8000 != 0)
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub fn primary_button_down() -> Option<bool> {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
+    }
+    const COMBINED_SESSION_STATE: i32 = 0;
+    const LEFT_BUTTON: u32 = 0;
+    Some(unsafe { CGEventSourceButtonState(COMBINED_SESSION_STATE, LEFT_BUTTON) })
+}
+
+#[cfg(target_os = "linux")]
+pub fn primary_button_down() -> Option<bool> {
+    crate::x11::left_button_down()
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+pub fn primary_button_down() -> Option<bool> {
+    None
+}
+
 /// Visible, normal app windows other than hers, front to back.
 #[cfg(windows)]
 fn others_front_to_back(own: &WebviewWindow) -> Vec<Window> {
@@ -366,6 +408,16 @@ mod tests {
                 Ledge { id: 2, left: 600, right: 900, top: 200 },
             ]
         );
+    }
+
+    #[test]
+    fn she_only_counts_as_on_an_edge_where_it_can_be_seen() {
+        // Window 1 covers the middle of window 2's top edge.
+        let ledges = visible_edges(&[win(1, 400, 100, 600, 500), win(2, 100, 200, 900, 700)]);
+        assert!(has_edge_at(&ledges, 2, 300));
+        assert!(!has_edge_at(&ledges, 2, 500));
+        assert!(has_edge_at(&ledges, 2, 700));
+        assert!(!has_edge_at(&ledges, 3, 300), "a window no longer listed");
     }
 
     #[test]

@@ -122,6 +122,8 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
   let pressedAt: number | null = null;
   let pressMoved = false;
   let ignoreMovesUntil = 0;
+  let buttonHeld = false; // Rust has seen the mouse button down since she was pressed
+  let released = false; // and has now seen it come back up, while she was carried
 
   // A vertical bob for hops and landings, in metres.
   let bob = 0;
@@ -198,10 +200,33 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
     pressed() {
       pressedAt = t;
       pressMoved = false;
+      buttonHeld = false;
       endWalk(false);
       motion = null;
       jumping = false;
       if (playing) playing.end = Math.min(playing.end, t + 0.3);
+    },
+
+    /** Whether the mouse button matters right now. */
+    watchingButton() {
+      return pressedAt !== null || buttonHeld;
+    },
+
+    /**
+     * Whether the mouse button is down; null if this system cannot tell (Wayland). There, or if
+     * the button was never seen down, she counts as set down once the window stops moving.
+     */
+    button(down: boolean | null) {
+      if (down) {
+        buttonHeld = true;
+      } else if (buttonHeld) {
+        buttonHeld = false;
+        released = held;
+      }
+    },
+
+    isSitting() {
+      return sitting;
     },
 
     /** The app is about to move or resize her window: she is not being carried. */
@@ -238,7 +263,15 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
     /** Not busy with anything: no walk, motion, clip, jump, carrying, petting or click reaction. */
     isIdle() {
       return (
-        !held && !walk && !motion && !playing && !jumping && pressedAt === null && petWeight < 0.1 && t - happyAt > 2
+        !held &&
+        !buttonHeld &&
+        !walk &&
+        !motion &&
+        !playing &&
+        !jumping &&
+        pressedAt === null &&
+        petWeight < 0.1 &&
+        t - happyAt > 2
       );
     },
 
@@ -283,7 +316,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       // Moves while walking or sitting come from the app (or the window she sits on), not from you.
       if (t < ignoreMovesUntil || walk || sitting || jumping) return;
       // Only your hand counts as picking her up, not a window restored at startup.
-      if (!held && pressedAt !== null) {
+      if (!held && (pressedAt !== null || buttonHeld)) {
         carried = true;
         options.say("pickup");
       }
@@ -303,7 +336,9 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
         bobSpeed += headY * 0.3; // a little hop
         options.say("click");
       }
-      if (held && t - lastMove > LAND_AFTER) {
+      if (held && (released || (!buttonHeld && t - lastMove > LAND_AFTER))) {
+        if (released) ignoreMovesUntil = t + 0.15; // the last moves of the drag may still arrive
+        released = false;
         held = false;
         pressedAt = null;
         bobSpeed -= headY * 0.25; // settles onto her feet
@@ -358,7 +393,7 @@ export function bringToLife(vrm: VRM, camera: THREE.PerspectiveCamera, headY: nu
       wasPetting = petting;
 
       // ── Things she does on her own ──
-      const busy = held || happy > 0 || petWeight > 0.1 || pressedAt !== null || jumping;
+      const busy = held || buttonHeld || happy > 0 || petWeight > 0.1 || pressedAt !== null || jumping;
       if (busy) nextAct = Math.max(nextAct, t + 5);
       if (!busy && !walk && !motion && !playing && t > nextTalk) {
         const [least, most] = TALK_EVERY[activity];

@@ -1,9 +1,9 @@
 // Where she is in the world of windows:
 // - Sitting: drop her with her seat or feet near the top edge of another app's window and she
 //   sits on it, legs over the edge. Rust moves her along with that window (`follow` in lib.rs).
-// - Falling: when that window closes, is minimized or maximized, or (with "Fall when dropped")
-//   when you let go of her in mid-air, she falls onto the first window edge below her or the
-//   bottom of the screen.
+// - Falling: when that window closes, is minimized or maximized, or another window covers the
+//   edge under her, or (with "Fall when dropped") when you let go of her in mid-air, she falls
+//   onto the first window edge below her or the bottom of the screen.
 // - Climbing: now and then she walks under a nearby window, jumps up onto its edge and sits;
 //   from an edge she sometimes hops down.
 // Rust lists the windows (Windows and macOS; elsewhere there are none, so she only falls).
@@ -72,7 +72,7 @@ export function createPerch(life: Life) {
     await invoke("follow", { id, dx: pos.x - under.rect.left, dy, ceiling: around.ceiling });
   }
 
-  // The window under her closed, was minimized or maximized: she falls.
+  // The window under her closed, was minimized, maximized or covered: she falls.
   listen("perch-lost", async () => {
     if (!seat) return;
     const fromId = seat.id;
