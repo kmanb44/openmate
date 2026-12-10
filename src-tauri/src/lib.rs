@@ -111,7 +111,7 @@ fn follow(window: WebviewWindow, id: u64, dx: i32, dy: i32, ceiling: i32) -> tau
                     let pos = (r.left + dx, r.top + dy);
                     if last != Some(pos) {
                         last = Some(pos);
-                        let _ = window.set_position(PhysicalPosition::new(pos.0, pos.1));
+                        ledges::move_window(&window, pos.0, pos.1);
                     }
                     if last_check.elapsed() >= COVER_CHECK_EVERY {
                         last_check = std::time::Instant::now();

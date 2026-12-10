@@ -360,7 +360,7 @@ export function bringToLife(
     windowMoved(x: number, y: number) {
       if (lastPos && t > lastPosAt) {
         const speed = (x - lastPos[0]) / (t - lastPosAt);
-        velocityX += (speed - velocityX) * 0.5;
+        velocityX += (speed - velocityX) * 0.65;
       }
       lastPos = [x, y];
       lastPosAt = t;
@@ -404,7 +404,7 @@ export function bringToLife(
 
       // Swing: a damped spring whose rest angle trails the way she is carried.
       const swingTarget = held ? THREE.MathUtils.clamp(-velocityX * 0.0004, -0.25, 0.25) : 0;
-      swingSpeed += (60 * (swingTarget - swing) - 4 * swingSpeed) * dt;
+      swingSpeed += (90 * (swingTarget - swing) - 5 * swingSpeed) * dt;
       swing = THREE.MathUtils.clamp(swing + swingSpeed * dt, -0.3, 0.3);
       // Around the line of sight, so she swings across the screen from any viewing angle.
       swingAxis.subVectors(camera.position, holder.position).normalize();

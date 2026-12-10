@@ -66,11 +66,13 @@ pub enum Performance {
 impl Performance {
     /// How often she checks the window she sits on, in milliseconds. macOS reports window moves
     /// less evenly, so Balanced checks twice as often there (under 2% of one core on an M3 Air).
+    /// On Windows a check is a few cheap calls, so Smoothest checks every millisecond.
     pub fn follow_ms(self) -> u64 {
         match self {
             Performance::Saver => 32,
             Performance::Balanced if cfg!(target_os = "macos") => 4,
             Performance::Balanced => 8,
+            Performance::Smoothest if cfg!(windows) => 1,
             Performance::Smoothest => 4,
         }
     }

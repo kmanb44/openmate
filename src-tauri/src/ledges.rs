@@ -157,6 +157,22 @@ pub fn primary_button_down() -> Option<bool> {
     None
 }
 
+/// Move her window to `(x, y)` now, from any thread. Tauri's `set_position` goes through the app's
+/// main thread and then a queued message before the window moves, so while she follows a window
+/// she landed a varying part of a screen refresh late: a jitter.
+#[cfg(windows)]
+pub fn move_window(own: &WebviewWindow, x: i32, y: i32) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+    if let Ok(hwnd) = own.hwnd() {
+        unsafe { SetWindowPos(hwnd.0 as _, std::ptr::null_mut(), x, y, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE) };
+    }
+}
+
+#[cfg(not(windows))]
+pub fn move_window(own: &WebviewWindow, x: i32, y: i32) {
+    let _ = own.set_position(tauri::PhysicalPosition::new(x, y));
+}
+
 /// Visible, normal app windows other than hers, front to back.
 #[cfg(windows)]
 fn others_front_to_back(own: &WebviewWindow) -> Vec<Window> {

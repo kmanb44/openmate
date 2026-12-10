@@ -11,7 +11,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Timelike;
 use rodio::buffer::SamplesBuffer;
@@ -33,7 +33,14 @@ const MAX_SECONDS: usize = 120;
 /// Seconds between the values sent for her mouth.
 const HOP: f32 = 0.03;
 /// Silence after a clip before she may speak again, so reactions never pile up.
-const GAP: Duration = Duration::from_secs(1);
+const GAP: Duration = Duration::from_millis(250);
+/// A reaction that comes while she speaks (dropped during her pickup line) plays right after,
+/// if it is still this recent by then.
+const STILL_FRESH: Duration = Duration::from_millis(1500);
+/// Quieter than this share of a clip's loudest moment counts as silence, at its start and end.
+const SILENCE: f32 = 0.02;
+/// Seconds of that silence kept at each end, so a clip does not start or stop abruptly.
+const PAD: f32 = 0.03;
 
 #[derive(Clone, Deserialize)]
 struct Line {
@@ -65,6 +72,8 @@ static CLIP: AtomicU64 = AtomicU64::new(0);
 static VOLUME: AtomicU8 = AtomicU8::new(0);
 /// The clip played last, so the same one does not play twice in a row.
 static LAST: Mutex<Option<String>> = Mutex::new(None);
+/// The latest reaction that came while she was speaking, and when.
+static WAITING: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
 /// Read a `voicelines/` folder: the usable lines, and what is wrong with the rest.
 fn read(dir: &Path) -> (Vec<Line>, Vec<String>) {
@@ -175,6 +184,19 @@ fn envelope(samples: &[f32], channels: usize, rate: u32) -> Vec<f32> {
     loudness.iter().map(|v| if loudest > 0.0 { v / loudest } else { 0.0 }).collect()
 }
 
+/// A clip without the silence at its start and end, so lines can follow each other closely.
+fn trim(samples: &[f32], channels: usize, rate: u32) -> &[f32] {
+    let loudest = samples.iter().fold(0.0f32, |most, s| most.max(s.abs()));
+    let loud = |s: &f32| s.abs() > loudest * SILENCE;
+    let (Some(first), Some(last)) = (samples.iter().position(loud), samples.iter().rposition(loud)) else {
+        return samples;
+    };
+    let pad = (rate as f32 * PAD) as usize * channels;
+    let start = first.saturating_sub(pad) / channels * channels;
+    let end = ((last + pad) / channels + 1) * channels;
+    &samples[start..end.min(samples.len())]
+}
+
 /// A clip's samples, its channel count and its sample rate.
 fn decode(path: &Path) -> Result<(Vec<f32>, rodio::ChannelCount, rodio::SampleRate), String> {
     let file = File::open(path).map_err(|e| e.to_string())?;
@@ -195,6 +217,7 @@ fn gain() -> f32 {
 
 fn play(app: &AppHandle, path: &Path, expression: Option<String>, me: u64) -> Result<(), String> {
     let (samples, channels, rate) = decode(path)?;
+    let samples = trim(&samples, channels.get() as usize, rate.get()).to_vec();
     let loudness = envelope(&samples, channels.get() as usize, rate.get());
     let mut device = DeviceSinkBuilder::open_default_sink().map_err(|e| e.to_string())?;
     device.log_on_drop(false);
@@ -215,10 +238,13 @@ fn play(app: &AppHandle, path: &Path, expression: Option<String>, me: u64) -> Re
     Ok(())
 }
 
-/// Something happened: play a line for it, unless she is already speaking, is muted, it is
-/// quiet hours, or her character has no line for it.
+/// Something happened: play a line for it, unless she is muted, it is quiet hours, or her
+/// character has no line for it. While she speaks, a reaction waits its turn (see [`STILL_FRESH`]).
 pub fn say(app: &AppHandle, trigger: &str) {
     if SPEAKING.load(Ordering::SeqCst) {
+        if trigger != "idle" && trigger != "start" {
+            *WAITING.lock().unwrap() = Some((trigger.to_string(), Instant::now()));
+        }
         return;
     }
     let saved = settings::load(app).voice;
@@ -249,6 +275,10 @@ pub fn say(app: &AppHandle, trigger: &str) {
         }
         std::thread::sleep(GAP);
         SPEAKING.store(false, Ordering::SeqCst);
+        let waiting = WAITING.lock().unwrap().take();
+        if let Some((trigger, _)) = waiting.filter(|(_, at)| at.elapsed() < STILL_FRESH) {
+            say(&app, &trigger);
+        }
     });
 }
 
@@ -262,6 +292,7 @@ pub fn apply(saved: &settings::Voice) {
 
 /// End the clip playing, if any (she was hidden, muted or replaced).
 pub fn stop() {
+    *WAITING.lock().unwrap() = None;
     CLIP.fetch_add(1, Ordering::SeqCst);
 }
 
@@ -381,6 +412,18 @@ mod tests {
         assert_eq!(values.len(), 3);
         assert!((values[0] - 0.25).abs() < 0.001 && values[1] == 1.0 && values[2] == 0.0, "{values:?}");
         assert_eq!(envelope(&[0.0; 120], 2, 1000), vec![0.0, 0.0]);
+    }
+
+    #[test]
+    fn silence_at_the_ends_is_trimmed_to_a_short_pad() {
+        // Stereo at 1000 Hz: 30 ms of padding is 30 frames, 60 samples.
+        let mut samples = vec![0.001f32; 400]; // 200 ms of near silence
+        samples.extend(vec![0.5f32; 100]);
+        samples.extend(vec![0.0f32; 1000]); // 500 ms of silence
+        let kept = trim(&samples, 2, 1000);
+        assert_eq!(kept.len(), 60 + 100 + 60);
+        assert_eq!(kept[60], 0.5);
+        assert_eq!(trim(&[0.0; 10], 2, 1000).len(), 10);
     }
 
     #[test]
