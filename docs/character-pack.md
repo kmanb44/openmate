@@ -60,7 +60,9 @@ Other keys are ignored for now and kept in the file.
 
 ## `animations/*.vrma`
 
-[VRM Animation](https://vrm.dev/en/vrma/) clips, such as those the Blender VRM Add-on exports. She plays one now and then while standing idle, and fades it out when she is picked up, walks or sits. Only the bones' rotations are used, so a clip never walks her off somewhere or changes her face.
+[VRM Animation](https://vrm.dev/en/vrma/) clips, such as those the Blender VRM Add-on exports. She plays one now and then while standing idle, and fades it out when she is picked up, walks or sits. Only the bones' rotations and the height of her hips are used, so she can crouch, but a clip never walks her off somewhere or changes her face.
+
+A clip named `start.vrma` is her greeting: she plays it once when she appears, if she is standing, and not again while idle.
 
 A plain file name directly inside `animations/` ending in `.vrma`. A file that starts with a dot is skipped, and so is a clip that fails to load.
 

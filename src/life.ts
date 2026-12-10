@@ -16,12 +16,30 @@ export type Activity = "calm" | "normal" | "lively";
 const ACT_EVERY: Record<Activity, [number, number]> = { calm: [30, 80], normal: [15, 40], lively: [6, 18] };
 /** Time between idle voicelines, in seconds: rarer than her movements, since sound interrupts you. */
 const TALK_EVERY: Record<Activity, [number, number]> = { calm: [300, 900], normal: [120, 420], lively: [45, 150] };
-/** Walking speed, in head heights per second, and steps per second. */
-const WALK_SPEED = 0.3;
-const STEPS_PER_SECOND = 1.6;
+/** Walking speed, in head heights per second, and the length of a step, in head heights. */
+const WALK_SPEED = 0.34;
+const STEP_LENGTH = 0.24;
+/** How far before the end of a walk she starts slowing down, in head heights. */
+const SLOW_DOWN = 0.12;
+/** The part of each step cycle a foot spends on the ground. */
+const ON_GROUND = 0.6;
+/**
+ * One step cycle (0 to 1, starting as the heel touches down), as [time, value] pairs.
+ * FOOT_PITCH: toes up at touchdown, flat, then the heel peels off and the toes point down.
+ * FOOT_LIFT: the ankle's height, in head heights.
+ */
+const FOOT_PITCH: Curve = [[0, -0.22], [0.1, 0], [0.36, 0.02], [0.6, 0.6], [0.72, 0.45], [0.88, -0.15]];
+const FOOT_LIFT: Curve = [[0, 0.004], [0.1, 0], [0.36, 0], [0.6, 0.04], [0.74, 0.06], [0.9, 0.018]];
 
 type Motion = "stretch" | "tilt" | "lean";
-const MOTION_LENGTH: Record<Motion, number> = { stretch: 3, tilt: 2.5, lean: 3 };
+const MOTION_LENGTH: Record<Motion, number> = { stretch: 4.8, tilt: 2.5, lean: 3 };
+/**
+ * A stretch, as [seconds, value] pairs: she sinks a little, brings her arms up in front of her,
+ * reaches up onto her toes, then lets them fall out to the sides.
+ */
+const STRETCH_SINK: Curve = [[0, 0], [0.35, 1], [0.9, 0], [3.6, 0], [4.1, 0.6], [4.8, 0]];
+const STRETCH_ARMS: Curve = [[0, 0], [0.25, 0], [1.5, 0.97], [2.1, 1], [2.9, 1], [4.2, 0.03], [4.8, 0]];
+const STRETCH_REACH: Curve = [[0, 0], [1.1, 0], [2, 1], [2.7, 0.9], [3.4, 0], [4.8, 0]];
 
 export interface LifeOptions {
   /** Move her window sideways by whole physical pixels; resolves false at a screen edge. */
@@ -43,6 +61,7 @@ export function bringToLife(
 ) {
   // rotateVRM0 turns VRM 0.x models around, which flips their bones' x and z axes.
   const s = vrm.meta.metaVersion === "0" ? -1 : 1;
+  const v = new THREE.Vector3();
   const bone = (name: VRMHumanBoneName) => vrm.humanoid.getNormalizedBoneNode(name);
   const spine = bone("spine")!;
   const chest = bone("chest");
@@ -62,6 +81,18 @@ export function bringToLife(
   );
   const upperLegs = [bone("leftUpperLeg"), bone("rightUpperLeg")];
   const lowerLegs = [bone("leftLowerLeg"), bone("rightLowerLeg")];
+  const feet = [bone("leftFoot"), bone("rightFoot")];
+  const toes = [bone("leftToes"), bone("rightToes")];
+  const hips = bone("hips")!;
+  const hipsAtRest = hips.position.clone();
+  const ankleHeight = () => Math.min(...feet.map((foot) => foot?.getWorldPosition(v).y ?? Infinity));
+  // How long her legs and feet are, in metres, measured once in the rest pose.
+  const apart = (a: THREE.Object3D | null, b: THREE.Object3D | null, otherwise: number) =>
+    a && b ? a.getWorldPosition(new THREE.Vector3()).distanceTo(b.getWorldPosition(new THREE.Vector3())) : otherwise;
+  const thigh = apart(upperLegs[0], lowerLegs[0], 0.28 * headY);
+  const shin = apart(lowerLegs[0], feet[0], 0.28 * headY);
+  const footLength = apart(feet[0], toes[0], 0.08 * headY);
+  const ankleAtRest = ankleHeight();
 
   const expressions = vrm.expressionManager;
   const hasExpression = (name: string) => !!expressions?.getExpression(name);
@@ -163,9 +194,11 @@ export function bringToLife(
   let jumpWeight = 0;
 
   // Animation clips (.vrma) from her character pack, played now and then while she stands idle.
-  // Only bone rotations are used: a clip never moves her body around or changes her face.
+  // Only bone rotations and how high her hips are get used (so a crouch keeps her feet on the
+  // ground): a clip never moves her away or changes her face.
   const mixer = new THREE.AnimationMixer(vrm.scene);
   let clips: THREE.AnimationClip[] = [];
+  let greeting: THREE.AnimationClip | null = null; // `start.vrma`, played once when she appears
   let playing: { start: number; end: number; nodes: THREE.Object3D[] } | null = null;
   const before: THREE.Quaternion[] = [];
   const blended = new THREE.Quaternion();
@@ -179,21 +212,24 @@ export function bringToLife(
     playing = { start: t, end: t + clip.duration, nodes };
   };
   let walkWeight = 0;
-  let walkPhase = 0;
+  let walkPhase = 0; // in step cycles: two steps each
+  let turnWeight = 0; // small steps on the spot while she turns
   let stepRemainder = 0;
   let stepInFlight = false;
   let bodyYaw = 0;
+  let bodyYawSpeed = 0;
 
   // Sitting on the top edge of another window, legs over the edge.
   let sitting = false;
   let sitWeight = 0;
 
-  const v = new THREE.Vector3();
   const headWorld = new THREE.Vector3();
   const right = new THREE.Vector3();
   const up = new THREE.Vector3();
   const toward = new THREE.Vector3();
   const swingAxis = new THREE.Vector3();
+  const twist = new THREE.Quaternion();
+  const alongArm = new THREE.Vector3(1, 0, 0);
 
   /** Screen pixel of a world point. */
   const toPixel = (p: THREE.Vector3, from = camera): [number, number] => {
@@ -283,8 +319,12 @@ export function bringToLife(
 
     /** Her character's animation clips; she plays them now and then instead of a stretch or tilt. */
     setClips(loaded: THREE.AnimationClip[]) {
-      for (const clip of loaded) clip.tracks = clip.tracks.filter((track) => track.name.endsWith(".quaternion"));
-      clips = loaded.filter((clip) => clip.tracks.length > 0 && clip.duration > 0);
+      const used = (track: THREE.KeyframeTrack) =>
+        track.name.endsWith(".quaternion") || track.name === `${hips.name}.position`;
+      for (const clip of loaded) clip.tracks = clip.tracks.filter(used);
+      const usable = loaded.filter((clip) => clip.tracks.length > 0 && clip.duration > 0);
+      greeting = usable.find((clip) => clip.name.toLowerCase() === "start.vrma") ?? null;
+      clips = usable.filter((clip) => clip !== greeting);
     },
 
     /** Where her seat, her feet and her middle are in the window, in CSS pixels. */
@@ -424,20 +464,34 @@ export function bringToLife(
           motion = { kind: kinds[Math.floor(Math.random() * kinds.length)], start: t };
         }
       }
+      // Her greeting waits until she has landed or sat down (see `landed` in main.ts), and is
+      // dropped if something else comes first.
+      if (greeting && t > 1.5) {
+        if (!busy && !walk && !motion && !sitting) playClip(greeting);
+        greeting = null;
+      }
       const motionTime = motion ? t - motion.start : 0;
       if (motion && motionTime > MOTION_LENGTH[motion.kind]) motion = null;
       const m = (kind: Motion) => (motion?.kind === kind ? envelope(motionTime, MOTION_LENGTH[kind]) : 0);
-      const stretch = m("stretch");
+      const stretching = (curve: Curve, late = 0) => (motion?.kind === "stretch" ? at(curve, motionTime - late) : 0);
+      const stretch = stretching(STRETCH_ARMS);
+      const reach = stretching(STRETCH_REACH);
+      const sink = stretching(STRETCH_SINK);
       const tiltMotion = m("tilt");
       const lean = m("lean");
 
       // Walking: turn toward the way she goes, walk, turn back to you.
       const sideYaw = walk ? Math.atan2(walk.dir * right.x, walk.dir * right.z) * 0.8 : 0;
-      bodyYaw += wrapAngle(sideYaw - bodyYaw) * ease(dt, 5);
+      // A spring without overshoot: she starts and stops turning gently.
+      bodyYawSpeed += (36 * wrapAngle(sideYaw - bodyYaw) - 12 * bodyYawSpeed) * dt;
+      bodyYaw += bodyYawSpeed * dt;
       vrm.scene.rotation.y = baseYaw + bodyYaw;
       const facing = walk && Math.abs(wrapAngle(sideYaw - bodyYaw)) < 0.15;
-      walkWeight += ((facing ? 1 : 0) - walkWeight) * ease(dt, 6);
-      if (walkWeight > 0.01) walkPhase += dt * Math.PI * 2 * STEPS_PER_SECOND * 0.5;
+      const pace = facing ? THREE.MathUtils.clamp((walk!.left * metresPerPixel) / (SLOW_DOWN * headY), 0.15, 1) : 0;
+      walkWeight += (pace - walkWeight) * ease(dt, 6);
+      turnWeight += (THREE.MathUtils.clamp(Math.abs(bodyYawSpeed) - 0.2, 0, 1) - turnWeight) * ease(dt, 10);
+      // Her feet move back exactly as fast as she moves forward, so they do not slide.
+      if (walkWeight > 0.01 || turnWeight > 0.01) walkPhase += (dt * WALK_SPEED) / (2 * STEP_LENGTH);
       if (walk && facing) {
         const pixels = ((WALK_SPEED * headY) / metresPerPixel) * dt * walkWeight;
         walk.left -= pixels;
@@ -462,36 +516,82 @@ export function bringToLife(
         }
       }
       if (!walk) stepRemainder = 0;
-      const stride = Math.sin(walkPhase) * walkWeight;
-      const knee = (side: number) => Math.max(0, side * Math.cos(walkPhase)) * walkWeight;
+      // 1 as her left foot is farthest forward, -1 as her right foot is.
+      const stride = Math.cos(walkPhase * Math.PI * 2) * walkWeight;
+      const stepping = Math.max(walkWeight, 0.6 * turnWeight);
+      // Her hips are lowest with both feet on the ground, highest as one leg passes the other.
+      const hipDrop =
+        headY * (walkWeight * (0.011 + 0.007 * Math.cos((walkPhase - 0.05) * Math.PI * 4)) + 0.012 * sink);
+      const tiptoe = 0.25 * reach;
+      holder.position.y = headY + bob - hipDrop + footLength * Math.sin(tiptoe);
 
-      holder.position.y = headY + bob + 0.012 * headY * Math.abs(Math.sin(walkPhase)) * walkWeight;
+      // A clip may move bones that nothing below sets: put them back first, so it blends in and out.
+      if (playing && t >= playing.end) {
+        playing = null;
+        mixer.stopAllAction();
+      }
+      if (playing) {
+        playing.nodes.forEach((node) => node.quaternion.identity());
+        hips.position.copy(hipsAtRest);
+      }
 
       // ── Body: breathing, sway, and whatever she is doing ──
       const breath = Math.sin((t * Math.PI * 2) / 4);
       const sway = Math.sin((t * Math.PI * 2) / 7);
-      spine.rotation.set(s * (-0.012 * breath - 0.1 * stretch), 0, s * (0.015 * sway + 0.08 * lean));
-      chest?.rotation.set(s * -0.01 * breath, 0, s * 0.04 * lean);
-      shoulders[0]?.rotation.set(0, 0, s * (0.02 * breath + 0.1 * stretch));
-      shoulders[1]?.rotation.set(0, 0, s * (-0.02 * breath - 0.1 * stretch));
+      // Walking: the hips turn with the leading leg and dip over the lifted one; the chest turns back.
+      const dip = 0.03 * walkWeight * Math.cos((walkPhase - 0.8) * Math.PI * 2);
+      hips.rotation.set(0, -0.09 * stride, s * -dip);
+      // Stretching: she leans slowly from one side to the other at the top.
+      const sideways = 0.07 * reach * Math.sin((motionTime - 1.2) * 1.9);
+      spine.rotation.set(
+        s * (-0.012 * breath - 0.09 * reach + 0.07 * sink + 0.035 * walkWeight),
+        0.08 * stride,
+        s * (0.015 * sway + 0.08 * lean + dip + sideways),
+      );
+      chest?.rotation.set(s * (-0.01 * breath - 0.07 * reach + 0.04 * sink), 0.07 * stride, s * (0.04 * lean + sideways));
+      const shrug = 0.02 * breath + 0.16 * stretch + 0.08 * reach;
+      shoulders[0]?.rotation.set(0, 0, s * shrug);
+      shoulders[1]?.rotation.set(0, 0, s * -shrug);
 
       // Arms down; lifted a little while carried, overhead in a stretch, swinging while walking.
       // They drift a little with her breathing, and lag behind when she swings.
       armLagSpeed += (60 * (swing - armLag) - 6 * armLagSpeed) * dt;
       armLag += armLagSpeed * dt;
       const trail = THREE.MathUtils.clamp((armLag - swing) * 2.5, -0.35, 0.35);
-      const arm = 1.3 - 0.35 * heldWeight - 1.9 * stretch - 0.6 * jumpWeight - 0.02 * breath;
       for (const side of [0, 1]) {
         const mirror = side === 0 ? 1 : -1; // left and right turn opposite ways
         const drift = 0.04 * Math.sin((t * Math.PI * 2) / 5 + side * 2); // forward and back
-        const swingFwd = mirror * 0.25 * stride; // opposite to the leg on that side
+        // Arms swing opposite to the leg on that side, farther forward than back, forearms a little late.
+        const swingBack = (late: number) => mirror * Math.cos((walkPhase - late) * Math.PI * 2) * walkWeight;
+        const swingFwd = 0.24 * swingBack(0.03) - 0.05 * walkWeight;
+        // Stretching: up in front of her with bent elbows, one arm just behind the other, and down
+        // again out to the sides.
+        const raised = stretching(STRETCH_ARMS, side * 0.1);
+        const halfway = 4 * raised * (1 - raised);
+        const inFront = motionTime < 2.2 ? halfway : 0;
+        const arm = 1.3 - 0.35 * heldWeight - 1.65 * raised - 0.08 * reach - 0.6 * jumpWeight - 0.02 * breath;
         // Sitting: hands forward onto her lap; walking: arms swing.
-        upperArms[side].rotation.set(s * (swingFwd + drift - 0.35 * sitWeight), 0, s * (-mirror * arm + trail));
+        upperArms[side].rotation.set(
+          s * (swingFwd + drift * (1 - raised) - 0.35 * sitWeight - 0.7 * inFront),
+          0,
+          s * (-mirror * arm + trail),
+        );
+        // Overhead, her arms turn so that the elbows bend toward each other, above her head.
+        upperArms[side].quaternion.multiply(twist.setFromAxisAngle(alongArm, s * -1.35 * raised));
         // Elbows bend forward a little at rest, more while carried, walking or sitting.
-        const elbow = 0.3 + 0.25 * heldWeight + 0.25 * walkWeight + 0.5 * sitWeight - 0.25 * stretch + 0.03 * breath;
+        const elbow =
+          0.3 +
+          0.25 * heldWeight +
+          (0.12 - 0.14 * swingBack(0.1)) * walkWeight +
+          0.5 * sitWeight +
+          1.6 * raised -
+          0.15 * reach +
+          0.5 * inFront +
+          0.25 * (halfway - inFront) +
+          0.03 * breath;
         lowerArms[side]?.rotation.set(0, -mirror * elbow, 0);
-        // Wrists hang relaxed, palms toward her legs.
-        hands[side]?.rotation.set(0, 0, s * -mirror * (0.15 + 0.1 * heldWeight));
+        // Wrists hang relaxed, palms toward her legs, and trail behind as her arms swing.
+        hands[side]?.rotation.set(0, -mirror * 0.1 * swingBack(0.2), s * -mirror * (0.15 + 0.1 * heldWeight));
       }
       // Fingers curl loosely, more toward the little finger; they open up in a stretch.
       for (const { joint, finger, bones } of fingers) {
@@ -505,10 +605,25 @@ export function bringToLife(
       const kick = (side: number) => sitWeight * 0.15 * Math.sin(t * 2.2 + side * 1.6);
       // Jumping tucks the knees up.
       const tuck = jumpWeight * (1 - sitWeight);
-      upperLegs[0]?.rotation.set(s * (-0.15 * heldWeight - 0.35 * stride - 1.45 * sitWeight - 0.6 * tuck), 0, 0);
-      upperLegs[1]?.rotation.set(s * (-0.15 * heldWeight + 0.35 * stride - 1.45 * sitWeight - 0.6 * tuck), 0, 0);
-      lowerLegs[0]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(1) + 1.45 * sitWeight + kick(1) + 1.1 * tuck), 0, 0);
-      lowerLegs[1]?.rotation.set(s * (0.3 * heldWeight + 0.5 * knee(-1) + 1.45 * sitWeight + kick(-1) + 1.1 * tuck), 0, 0);
+      for (const side of [0, 1]) {
+        const cycle = walkPhase + side * 0.5; // her right foot is half a cycle behind
+        const [hip, knee] = reachFoot(
+          footForward(cycle) * STEP_LENGTH * headY * walkWeight,
+          thigh + shin - hipDrop - at(FOOT_LIFT, cycle, 1) * headY * stepping,
+          thigh,
+          shin,
+        );
+        const pitch = at(FOOT_PITCH, cycle, 1) * walkWeight;
+        upperLegs[side]?.rotation.set(s * (-hip - 0.15 * heldWeight - 1.45 * sitWeight - 0.6 * tuck), 0, s * dip);
+        lowerLegs[side]?.rotation.set(
+          s * (knee + 0.3 * heldWeight + 1.45 * sitWeight + kick(side === 0 ? 1 : -1) + 1.1 * tuck),
+          0,
+          0,
+        );
+        // The sole stays level whatever the leg does, apart from the roll of each step and tiptoes.
+        feet[side]?.rotation.set(s * (hip - knee + pitch + tiptoe), 0, 0);
+        toes[side]?.rotation.set(s * -(tiptoe + Math.max(0, cycle % 1 < ON_GROUND ? pitch : 0)), 0, 0);
+      }
 
       // ── Where she looks ──
       if (cursor && (!lastCursor || Math.hypot(cursor[0] - lastCursor[0], cursor[1] - lastCursor[1]) > 2)) {
@@ -521,7 +636,7 @@ export function bringToLife(
         // Where she is going.
         dx = walk.dir * 600;
         dy = 150;
-      } else if (petWeight > 0.3 || stretch > 0) {
+      } else if (petWeight > 0.3 || stretch > 0.05) {
         dx = 0; // at you, eyes mostly closed anyway
         dy = 0;
       } else if (cursor && t - cursorMovedAt < IDLE_AFTER) {
@@ -556,9 +671,10 @@ export function bringToLife(
       headPitch += (pitch - headPitch) * ease(dt, 6);
       // Tilts: a sway, a happy tilt after a click, leaning into a petting hand, an idle tilt.
       const tilt = s * (-0.01 * sway + 0.12 * happy + 0.15 * petWeight + 0.2 * tiltMotion - 0.06 * lean);
-      const lift = 0.25 * stretch - 0.1 * petWeight; // head back in a stretch, down into a pet
+      const lift = 0.08 * stretch + 0.2 * reach - 0.12 * sink - 0.1 * petWeight; // head back in a stretch, down into a pet
       const headShare = neck ? 0.6 : 1;
-      neck?.rotation.set(s * -(headPitch + lift) * 0.4, headYaw * 0.4, 0);
+      const steady = -0.06 * stride; // her head does not turn along with her chest as she walks
+      neck?.rotation.set(s * -(headPitch + lift) * 0.4, headYaw * 0.4 + steady, 0);
       head.rotation.set(s * -(headPitch + lift) * headShare, headYaw * headShare, tilt);
 
       // ── Face ──
@@ -587,15 +703,15 @@ export function bringToLife(
         // Anything that needs her body (carrying, walking, sitting, jumping, petting) ends it.
         if (busy || walk || sitting) playing.end = Math.min(playing.end, t + 0.3);
         const weight = Math.max(0, Math.min((t - playing.start) / 0.4, 1, (playing.end - t) / 0.4));
-        if (t >= playing.end) {
-          playing = null;
-          mixer.stopAllAction();
-        } else {
-          const { nodes } = playing;
-          nodes.forEach((node, i) => (before[i] = (before[i] ?? new THREE.Quaternion()).copy(node.quaternion)));
-          mixer.update(dt);
-          nodes.forEach((node, i) => node.quaternion.copy(blended.copy(before[i]).slerp(node.quaternion, weight)));
-        }
+        const { nodes } = playing;
+        nodes.forEach((node, i) => (before[i] = (before[i] ?? new THREE.Quaternion()).copy(node.quaternion)));
+        mixer.update(dt);
+        nodes.forEach((node, i) => node.quaternion.copy(blended.copy(before[i]).slerp(node.quaternion, weight)));
+        const { x, y, z } = hipsAtRest;
+        hips.position.set(x, THREE.MathUtils.lerp(y, hips.position.y, weight), z);
+        // Half way into a crouch her legs are still too straight for it: keep her feet out of the floor.
+        const sunk = ankleAtRest + holder.position.y - headY - ankleHeight();
+        if (Number.isFinite(sunk)) hips.position.y += Math.max(0, sunk);
       }
     },
   };
@@ -611,6 +727,53 @@ function happyEnvelope(since: number) {
 function envelope(time: number, length: number) {
   const x = Math.min(time / (length * 0.3), 1, (length - time) / (length * 0.3));
   return x <= 0 ? 0 : x * x * (3 - 2 * x);
+}
+
+/** [time, value] pairs, in order. */
+type Curve = [number, number][];
+
+/** A smooth line through a curve's points. With a `period` it repeats; otherwise it holds its ends. */
+function at(curve: Curve, time: number, period = 0) {
+  const n = curve.length;
+  if (period) time = ((time % period) + period) % period;
+  else if (time <= curve[0][0]) return curve[0][1];
+  else if (time >= curve[n - 1][0]) return curve[n - 1][1];
+  const point = (i: number): [number, number] => {
+    if (!period) return curve[Math.min(Math.max(i, 0), n - 1)];
+    const [x, y] = curve[((i % n) + n) % n];
+    return [x + Math.floor(i / n) * period, y];
+  };
+  let i = 0;
+  while (point(i + 1)[0] <= time) i++;
+  const [a, b, c, d] = [point(i - 1), point(i), point(i + 1), point(i + 2)];
+  const width = c[0] - b[0];
+  // Flat at peaks and ends, so it never swings past a point.
+  const slope = (p: [number, number], q: [number, number], r: [number, number]) =>
+    (q[1] - p[1]) * (r[1] - q[1]) <= 0 ? 0 : (r[1] - p[1]) / (r[0] - p[0]);
+  const u = (time - b[0]) / width;
+  const start = slope(a, b, c) * width;
+  const end = slope(b, c, d) * width;
+  const rise = c[1] - b[1];
+  return b[1] + u * (start + u * (3 * rise - 2 * start - end + u * (start + end - 2 * rise)));
+}
+
+/** How far forward a foot is in its step cycle, in step lengths: steadily back while down, then a swing forward. */
+function footForward(cycle: number) {
+  const x = cycle - Math.floor(cycle);
+  if (x < ON_GROUND) return ON_GROUND - 2 * x;
+  // Leaves and meets the ground moving at the ground's speed.
+  const air = 1 - ON_GROUND;
+  const u = (x - ON_GROUND) / air;
+  const speed = -2 * air;
+  return -ON_GROUND + u * (speed + u * (6 * ON_GROUND - 3 * speed + u * (2 * speed - 4 * ON_GROUND)));
+}
+
+/** Hip and knee bend that put the ankle `forward` of and `down` from the hip joint. */
+function reachFoot(forward: number, down: number, thigh: number, shin: number): [number, number] {
+  const length = Math.min(Math.hypot(forward, down), thigh + shin);
+  const angle = (near: number, other: number, far: number) =>
+    Math.acos(THREE.MathUtils.clamp((near * near + other * other - far * far) / (2 * near * other), -1, 1));
+  return [Math.atan2(forward, down) + angle(thigh, length, shin), Math.PI - angle(thigh, shin, length)];
 }
 
 /** An angle in −π..π. */
