@@ -99,7 +99,7 @@ expression = "relaxed"
 
 - **`expression`** (optional): a VRM expression name, such as `happy`, `angry`, `sad`, `relaxed` or `surprised`. A model without that expression just keeps her usual face.
 
-Give a trigger several lines and she picks one at random, without repeating the last one. She never talks over herself: anything that happens while a line plays, or within a second after it, stays silent. Her mouth follows the clip's volume.
+Give a trigger several lines and she picks one at random, without repeating the last one. She never talks over herself: if you click, pet, pick up or drop her while a line plays, her reaction comes right after it, as long as that is within 1.5 seconds. If several things happen, only the latest counts. Silence at the start and end of a clip is skipped. Her mouth follows the clip's volume.
 
 **When something is wrong,** the importer lists it under "Good to know" and the pack still imports:
 

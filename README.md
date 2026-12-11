@@ -10,7 +10,7 @@ She works on macOS, Windows and Linux, and you can bring your own VRM models.
 [![Build](https://img.shields.io/github/actions/workflow/status/kmanb44/openmate/build.yml?branch=main&label=build)](../../actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-5e81ac)](LICENSE)
 
-[**Download**](#install) · [Using her](#using-her) · [Your own characters](#your-own-characters) · [Run from source](#run-it-from-source) · [Roadmap](ROADMAP.md)
+[**Download**](#install) · [Website](https://openmate.kman.fyi) · [Using her](#using-her) · [Your own characters](#your-own-characters) · [Run from source](#run-it-from-source) · [Roadmap](ROADMAP.md)
 
 <img src="docs/images/sitting.png" alt="A 3D character sitting on the top edge of a Notes window, her legs hanging over it" width="720">
 
