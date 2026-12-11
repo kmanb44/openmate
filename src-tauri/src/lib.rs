@@ -707,7 +707,7 @@ pub fn run() {
             #[cfg(windows)]
             ledges::clear_dead_tray_icons();
             TrayIconBuilder::with_id("main")
-                .icon(app.default_window_icon().unwrap().clone())
+                .icon(tauri::include_image!("icons/tray.png")) // her face bigger than in the app icon, to read at 16 px
                 .tooltip("OpenMate")
                 .menu(&build_menu(app.handle())?)
                 .on_menu_event(|app, event| on_menu(app, event.id.as_ref()))

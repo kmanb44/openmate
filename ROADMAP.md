@@ -8,7 +8,6 @@ Everything first planned is built. She lives on your desktop on all three system
 
 ## Still to do
 
-- **Her own icon.** The app and tray still use Tauri's default logo.
 - **More testing,** and reports are welcome: Linux on a real desktop, several screens with different scaling, screens above 60 Hz, Windows 11, and real `.vrma` animation clips.
 
 ## Decisions
